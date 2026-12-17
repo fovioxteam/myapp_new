@@ -259,7 +259,9 @@ class _FeedScreenState extends State<FeedScreen>
       ]);
       if (mounted) setState(() => _isLoading = false);
       
-      _preloadFeedVideos();
+      // ⚡ Отдельный _preloadFeedVideos() убран: видео предзагружает
+      // _preloadAroundPage ниже (иначе одни и те же видео качались дважды
+      // и отнимали канал у первого видео)
       _preloadAvatarsForPosts(_postController.feedPosts);
       
       unawaited(_loadFollowingUsers());
@@ -271,13 +273,6 @@ class _FeedScreenState extends State<FeedScreen>
       });
     } catch (e) {
       if (mounted) setState(() => _isLoading = false);
-    }
-  }
-
-  void _preloadFeedVideos() {
-    final posts = _postController.feedPosts;
-    if (posts.isNotEmpty) {
-      _postController.preloadFeedVideos(posts, maxPreload: 3);
     }
   }
 
@@ -487,18 +482,23 @@ class _FeedScreenState extends State<FeedScreen>
     }
   }
 
+  // ============================================================
+  // ⚡ ПРЕДЗАГРУЗКА
+  // Видео: только 2 следующих поста (не мешаем текущему видео).
+  // Картинки/обложки/аватарки: 3 вперёд и 2 назад (они лёгкие).
+  // ============================================================
   void _preloadAroundPage(int currentIndex) {
     if (_preloadedUrls.length > 200) _preloadedUrls.clear();
 
     for (int i = currentIndex + 1; i <= currentIndex + 3 && i < _forYouPostIds.length; i++) {
-      _preloadSinglePost(_forYouPostIds[i]);
+      _preloadSinglePost(_forYouPostIds[i], withVideo: i <= currentIndex + 2);
     }
     for (int i = currentIndex - 1; i >= 0 && i >= currentIndex - 2; i--) {
-      _preloadSinglePost(_forYouPostIds[i]);
+      _preloadSinglePost(_forYouPostIds[i], withVideo: false);
     }
   }
 
-  void _preloadSinglePost(String postId) {
+  void _preloadSinglePost(String postId, {bool withVideo = true}) {
     final post = _postController.posts[postId] ?? _postController.feedPosts.firstWhere((p) => p['id'] == postId, orElse: () => <String, dynamic>{});
     if (post.isEmpty) return;
 
@@ -516,7 +516,14 @@ class _FeedScreenState extends State<FeedScreen>
       }
     }
 
-    if (post['mediaType']?.toString() == 'video') {
+    // Обложка видео, чтобы при показе поста не было пустого экрана
+    final thumb = post['thumbnailUrl']?.toString() ?? '';
+    if (thumb.isNotEmpty && !_preloadedUrls.contains(thumb)) {
+      _preloadedUrls.add(thumb);
+      unawaited(precacheImage(CachedNetworkImageProvider(thumb), context));
+    }
+
+    if (withVideo && post['mediaType']?.toString() == 'video') {
       final videoUrl = post['videoUrl']?.toString();
       if (videoUrl != null && videoUrl.isNotEmpty) {
         _postController.preloadVideo(videoUrl);
@@ -758,8 +765,8 @@ class _FeedScreenState extends State<FeedScreen>
                     ),
                     indicatorSize: TabBarIndicatorSize.label,
                     dividerColor: Colors.transparent,
-                    labelStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: 0.3),
-                    unselectedLabelStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, letterSpacing: 0.3),
+                    labelStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                    unselectedLabelStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                     tabs: const [
                       Tab(text: "For You"),
                       Tab(text: "Following"),

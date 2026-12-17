@@ -1,5 +1,6 @@
 // lib/widgets/video_player_widget.dart
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
@@ -8,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 import 'package:flutter_spinkit/flutter_spinkit.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 
 class VideoPlayerWidget extends StatefulWidget {
   final String videoUrl;
@@ -151,16 +153,13 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
             videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
           );
         } else {
+          // ⚡ Только стрим. Параллельную загрузку в кэш НЕ запускаем,
+          // чтобы она не отнимала канал у воспроизведения.
           print('🌐 [VIDEO] Streaming over HTTP...');
           controller = VideoPlayerController.networkUrl(
             Uri.parse(widget.videoUrl),
             videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
           );
-
-          DefaultCacheManager().downloadFile(widget.videoUrl).catchError((e) {
-            print('⚠️ [VIDEO] Background cache download failed: $e');
-            return fileInfo!;
-          });
         }
       } else {
         controller = VideoPlayerController.file(
@@ -177,17 +176,21 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
       controller.setVolume(1.0);
       controller.setLooping(true);
 
-      if (widget.isVisible && !_isPausedByUser) {
-        await controller.play();
-        _isPlaying = true;
-      } else {
-        _isPlaying = false;
+      // ⚡ Показываем видео сразу после инициализации, не ждём play()
+      final bool shouldPlay = widget.isVisible && !_isPausedByUser;
+      setState(() {
+        _isInitialized = true;
+        _isPlaying = shouldPlay;
+      });
+      if (shouldPlay) {
+        unawaited(controller.play());
       }
 
-      if (mounted) {
-        setState(() {
-          _isInitialized = true;
-        });
+      // Докачиваем в кэш уже ПОСЛЕ старта воспроизведения (если файла там ещё нет)
+      if (widget.videoUrl.startsWith('http')) {
+        unawaited(DefaultCacheManager()
+            .downloadFile(widget.videoUrl)
+            .then((_) {}, onError: (_) {}));
       }
 
       print('✅ [VIDEO] Initialized successfully');
@@ -304,12 +307,14 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
           alignment: Alignment.center,
           fit: StackFit.expand,
           children: [
-            // 1. Превью / Обложка (пока видео не готово)
+            // 1. Превью / Обложка (пока видео не готово), из кэша
             if (widget.thumbnailUrl != null && !_isInitialized)
-              Image.network(
-                widget.thumbnailUrl!,
+              CachedNetworkImage(
+                imageUrl: widget.thumbnailUrl!,
                 fit: _fitCover ? BoxFit.cover : BoxFit.contain,
-                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                fadeInDuration: Duration.zero,
+                fadeOutDuration: Duration.zero,
+                errorWidget: (_, __, ___) => const SizedBox.shrink(),
               ),
 
             // 2. Видеоплеер с защитой от переворота размеров
@@ -364,10 +369,12 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
                           children: [
                             // Обложка под видео (чтобы не мигало), масштабируется вместе с ним
                             if (widget.thumbnailUrl != null)
-                              Image.network(
-                                widget.thumbnailUrl!,
+                              CachedNetworkImage(
+                                imageUrl: widget.thumbnailUrl!,
                                 fit: BoxFit.contain,
-                                errorBuilder: (_, __, ___) =>
+                                fadeInDuration: Duration.zero,
+                                fadeOutDuration: Duration.zero,
+                                errorWidget: (_, __, ___) =>
                                     const SizedBox.shrink(),
                               ),
                             FittedBox(

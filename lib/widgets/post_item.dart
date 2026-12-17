@@ -206,13 +206,15 @@ class _PostItemState extends State<PostItem>
     super.dispose();
   }
 
+  // ⚡ Порог 0.5 (два соседних поста не могут быть оба видны больше чем на 50%)
+  // и обновление без лишней задержки в один кадр: видео стартует быстрее
   void _onVisibilityChanged(VisibilityInfo info) {
-    final bool visible = info.visibleFraction >= 0.8 && _isRouteVisible;
+    final bool visible = info.visibleFraction >= 0.5 && _isRouteVisible;
 
     if (visible != _isCurrentlyVisible) {
       _isCurrentlyVisible = visible;
       
-      _safeSetState(() {});
+      if (mounted) setState(() {});
 
       if (visible) {
         if (widget.onPostVisible != null && !_didCallPostVisible) {
@@ -1032,8 +1034,9 @@ class _PostItemState extends State<PostItem>
                       width: 32,
                       height: 32,
                       fit: BoxFit.cover,
-                      memCacheWidth: 96,
-                      memCacheHeight: 96,
+                      // ⚡ Только ширина: если задать и ширину, и высоту,
+                      // Flutter сжимает фото в квадрат и аватарка выглядит приплюснутой
+                      memCacheWidth: 128,
                       fadeInDuration: Duration.zero,
                       fadeOutDuration: Duration.zero,
                       placeholder: (_, __) => Container(width: 32, height: 32, color: Colors.grey[800]),
@@ -1254,8 +1257,8 @@ class _PostItemState extends State<PostItem>
                       fit: BoxFit.cover,
                       fadeInDuration: Duration.zero,
                       fadeOutDuration: Duration.zero,
-                      memCacheWidth: 300,
-                      memCacheHeight: 300,
+                      // ⚡ Только ширина, чтобы превью не искажалось
+                      memCacheWidth: 400,
                       placeholder: (context, url) => Container(color: Colors.grey[300]),
                       errorWidget: (context, url, error) => Container(color: Colors.grey[300], child: const Icon(Icons.broken_image, color: Colors.grey)),
                     ),
