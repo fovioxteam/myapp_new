@@ -69,23 +69,21 @@ class PushNotificationsService {
         sound: true,
       );
 
-      String? token = await messaging.getToken();
-      print('📱 FCM Token: $token');
+      messaging.onTokenRefresh.listen(
+        _saveTokenToFirestore,
+        onError: (e) => print('❌ Token refresh error: $e'),
+      );
 
-      if (token != null) {
-        await _saveTokenToFirestore(token);
-
-        FirebaseAuth.instance.authStateChanges().listen((User? user) async {
-          if (user != null) {
-            await _saveTokenToFirestore(token);
-          }
-        });
-
-        messaging.onTokenRefresh.listen((newToken) {
-          print('📱 FCM Token refreshed: $newToken');
-          _saveTokenToFirestore(newToken);
-        });
-      }
+      // При запуске и при каждом логине берём актуальный токен
+      FirebaseAuth.instance.authStateChanges().listen((User? user) async {
+        if (user == null) return;
+        try {
+          final token = await messaging.getToken();
+          if (token != null) await _saveTokenToFirestore(token);
+        } catch (e) {
+          print('❌ Failed to get FCM token: $e');
+        }
+      });
 
       // Обработка уведомлений во foreground (когда приложение открыто)
       FirebaseMessaging.onMessage.listen((RemoteMessage message) {

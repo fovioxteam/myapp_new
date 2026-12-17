@@ -1,5 +1,6 @@
 // lib/main.dart
 
+import 'dart:io' show Platform;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
@@ -12,9 +13,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:app_links/app_links.dart';
-import 'package:cloud_functions/cloud_functions.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:glass_bottom_navigation/glass_bottom_navigation.dart';
 import 'firebase_options.dart';
 
 // Screens
@@ -66,9 +67,6 @@ import 'bindings/chat_binding.dart';
 import 'bindings/messages_binding.dart';
 import 'bindings/new_message_binding.dart';
 
-// Firebase Messaging
-import 'package:firebase_messaging/firebase_messaging.dart';
-
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   
@@ -81,15 +79,9 @@ void main() async {
   
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   
-  // ✅ LOCAL-FIRST CACHE: инициализация GetStorage
   await GetStorage.init();
   
   await _initializeServices();
-  _updateAlgoliaIndex();
-  
-  if (!kIsWeb) {
-    await _setupPushNotifications();
-  }
   
   FlutterError.onError = (details) {
     FirebaseCrashlytics.instance.recordFlutterFatalError(details);
@@ -101,50 +93,6 @@ void main() async {
   };
   
   runApp(MyApp());
-}
-
-Future<void> _setupPushNotifications() async {
-  try {
-    final messaging = FirebaseMessaging.instance;
-    await messaging.requestPermission(alert: true, badge: true, sound: true);
-    
-    final String? token = await messaging.getToken();
-    print('📱 FCM Token: $token');
-    
-    if (token != null) {
-      final User? user = FirebaseAuth.instance.currentUser;
-      if (user != null) {
-        try {
-          final callable = FirebaseFunctions.instance.httpsCallable('updateFCMToken');
-          await callable.call({'token': token});
-          print('✅ FCM Token saved');
-        } catch (e) {
-          print('❌ Failed to save token: $e');
-        }
-      }
-    }
-    
-    FirebaseMessaging.onMessage.listen((RemoteMessage message) {
-      print("📱 FOREGROUND MESSAGE: ${message.data}");
-    });
-    
-    RemoteMessage? initialMessage = await messaging.getInitialMessage();
-    if (initialMessage != null) {
-      print('📱 Initial message: ${initialMessage.data}');
-    }
-    
-  } catch (e) {
-    print('❌ Push error: $e');
-  }
-}
-
-Future<void> _updateAlgoliaIndex() async {
-  try {
-    final callable = FirebaseFunctions.instance.httpsCallable('indexExistingUsers');
-    await callable.call();
-  } catch (e) {
-    print('❌ Algolia error: $e');
-  }
 }
 
 Future<void> _initializeServices() async {
@@ -206,9 +154,7 @@ class MyApp extends StatelessWidget {
             highContrast: false,
           ),
           child: DefaultTextStyle(
-            style: const TextStyle(
-              letterSpacing: -0.3,
-            ),
+            style: const TextStyle(letterSpacing: -0.3),
             child: ScrollConfiguration(
               behavior: _NoGlowScrollBehavior(),
               child: _ConnectivityWrapper(child: child!),
@@ -491,9 +437,7 @@ class AuthWrapper extends StatelessWidget {
         return const Scaffold(
           backgroundColor: Colors.white,
           body: Center(
-            child: CircularProgressIndicator(
-              color: Colors.black,
-            ),
+            child: CircularProgressIndicator(color: Colors.black),
           ),
         );
       }
@@ -522,6 +466,18 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
   
   late AnimationController _scaleController;
   late Animation<double> _scaleAnimation;
+
+  // 🔥 ПРАВКА 1: iOS 26+ определяем синхронно, чтобы не мигала старая панель
+  late final bool _useLiquidGlass = _detectLiquidGlass();
+
+  static bool _detectLiquidGlass() {
+    if (kIsWeb || !Platform.isIOS) return false;
+    // На iOS строка выглядит так: "Version 26.0 (Build 23A...)"
+    final match =
+        RegExp(r'Version (\d+)').firstMatch(Platform.operatingSystemVersion);
+    final major = int.tryParse(match?.group(1) ?? '') ?? 0;
+    return major >= 26;
+  }
 
   @override
   void initState() {
@@ -562,22 +518,10 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
     );
     
     _scaleAnimation = TweenSequence<double>([
-      TweenSequenceItem(
-        tween: Tween<double>(begin: 1.0, end: 1.3),
-        weight: 40,
-      ),
-      TweenSequenceItem(
-        tween: Tween<double>(begin: 1.3, end: 0.95),
-        weight: 30,
-      ),
-      TweenSequenceItem(
-        tween: Tween<double>(begin: 0.95, end: 1.0),
-        weight: 30,
-      ),
-    ]).animate(CurvedAnimation(
-      parent: _scaleController,
-      curve: Curves.easeInOut,
-    ));
+      TweenSequenceItem(tween: Tween<double>(begin: 1.0, end: 1.3), weight: 40),
+      TweenSequenceItem(tween: Tween<double>(begin: 1.3, end: 0.95), weight: 30),
+      TweenSequenceItem(tween: Tween<double>(begin: 0.95, end: 1.0), weight: 30),
+    ]).animate(CurvedAnimation(parent: _scaleController, curve: Curves.easeInOut));
   }
   
   void _updateMessagesScreen(String userId) {
@@ -679,13 +623,6 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
 
   @override
   Widget build(BuildContext context) {
-    final bool isDark = _selectedIndex == 0 || _selectedIndex == 2;
-    final double screenWidth = MediaQuery.of(context).size.width - 48;
-    final double itemWidth = screenWidth / 5;
-    const double baseCircleWidth = 56;
-    const double baseCircleHeight = 50;
-    final double circleLeft = itemWidth * _selectedIndex + (itemWidth - baseCircleWidth) / 2;
-    
     return Scaffold(
       backgroundColor: _backgroundColor,
       resizeToAvoidBottomInset: false,
@@ -713,141 +650,222 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
           ),
         ],
       ),
-      bottomNavigationBar: Obx(() {
-        final navController = Get.find<NavBarController>();
-        final v = navController.visibility.value;
-
-        final double scale = 0.85 + (0.15 * v);
-
-        return AnimatedScale(
-          scale: scale,
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOutCubic,
-          alignment: Alignment.bottomCenter,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
-            child: Stack(
-              clipBehavior: Clip.none,
-              alignment: Alignment.center,
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(30),
-                  child: BackdropFilter(
-                    filter: ui.ImageFilter.blur(sigmaX: 40, sigmaY: 40),
-                    child: Container(
-                      height: 64,
-                      decoration: BoxDecoration(
-                        color: isDark
-                            ? Colors.black.withOpacity(0.65)
-                            : Colors.white.withOpacity(0.85),
-                        borderRadius: BorderRadius.circular(30),
-                        border: Border.all(
-                          color: isDark
-                              ? Colors.white.withOpacity(0.1)
-                              : Colors.black.withOpacity(0.05),
-                          width: 0.5,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withOpacity(0.15),
-                            blurRadius: 20,
-                            spreadRadius: 0,
-                            offset: const Offset(0, 8),
-                          ),
-                        ],
-                      ),
-                      child: const SizedBox.expand(),
-                    ),
-                  ),
-                ),
-                
-                AnimatedPositioned(
-                  duration: const Duration(milliseconds: 500),
-                  curve: Curves.easeOutCubic,
-                  left: circleLeft,
-                  child: Align(
-                    alignment: Alignment.center,
-                    child: AnimatedBuilder(
-                      animation: _scaleAnimation,
-                      builder: (context, child) {
-                        final double animatedHeight = baseCircleHeight * _scaleAnimation.value;
-                        return Container(
-                          width: baseCircleWidth,
-                          height: animatedHeight,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.rectangle,
-                            borderRadius: BorderRadius.circular(animatedHeight / 2),
-                            color: isDark 
-                                ? Colors.white.withOpacity(0.12)
-                                : Colors.black.withOpacity(0.06),
-                            border: Border.all(
-                              color: isDark 
-                                  ? Colors.white.withOpacity(0.1)
-                                  : Colors.black.withOpacity(0.05),
-                              width: 1,
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-                
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
-                  children: [
-                    _NavItem(
-                      index: 0,
-                      currentIndex: _selectedIndex,
-                      onTap: _onItemTapped,
-                      icon: Icons.home_outlined,
-                      activeIcon: Icons.home,
-                      isDark: isDark,
-                      isRefreshing: _isRefreshingFeed,
-                      isCustomHome: true,
-                    ),
-                    _NavItem(
-                      index: 1,
-                      currentIndex: _selectedIndex,
-                      onTap: _onItemTapped,
-                      icon: CupertinoIcons.search,
-                      activeIcon: CupertinoIcons.search,
-                      isDark: isDark,
-                      isRefreshing: false,
-                    ),
-                    _CenterButton(
-                      index: 2,
-                      currentIndex: _selectedIndex,
-                      onTap: _onItemTapped,
-                      icon: CupertinoIcons.add,
-                      isDark: isDark,
-                    ),
-                    _NavItem(
-                      index: 3,
-                      currentIndex: _selectedIndex,
-                      onTap: _onItemTapped,
-                      icon: CupertinoIcons.chat_bubble_2,
-                      activeIcon: CupertinoIcons.chat_bubble_2_fill,
-                      isDark: isDark,
-                      isRefreshing: false,
-                    ),
-                    _NavItem(
-                      index: 4,
-                      currentIndex: _selectedIndex,
-                      onTap: _onItemTapped,
-                      icon: CupertinoIcons.person,
-                      activeIcon: CupertinoIcons.person_fill,
-                      isDark: isDark,
-                      isRefreshing: _isRefreshingProfile,
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      }),
+      bottomNavigationBar: _buildBottomBar(context),
     );
+  }
+
+  // ============================================================
+  // 🔥 ГИБРИДНЫЙ BOTTOM BAR
+  // ============================================================
+  Widget _buildBottomBar(BuildContext context) {
+    if (_useLiquidGlass) {
+      return _buildLiquidGlassBar(context);
+    }
+    return _buildCustomGlassBar(context);
+  }
+
+  // ============================================================
+  // 🍎 НАТИВНЫЙ LIQUID GLASS (iOS 26+)
+  // 🔥 ПРАВКА 2: «+» — нативная стеклянная кнопка рядом с панелью
+  // (trailingActions), а не Flutter-кружок поверх иконок
+  // ============================================================
+  Widget _buildLiquidGlassBar(BuildContext context) {
+    // Индексы приложения: 0 Home, 1 Search, 2 «+», 3 Messages, 4 Profile
+    // Индексы пакета (4 вкладки без «+»): 0, 1, 2, 3
+    int toPackage(int appIndex) => appIndex > 2 ? appIndex - 1 : appIndex;
+    int toApp(int packageIndex) => packageIndex >= 2 ? packageIndex + 1 : packageIndex;
+
+    return GlassBottomBar(
+      items: const [
+        GlassBarItem(
+          icon: Icons.home_rounded,
+          label: 'Home',
+          nativeSymbolName: 'house.fill',
+        ),
+        GlassBarItem(
+          icon: CupertinoIcons.search,
+          label: 'Search',
+          nativeSymbolName: 'magnifyingglass',
+        ),
+        GlassBarItem(
+          icon: CupertinoIcons.chat_bubble_2,
+          label: 'Messages',
+          nativeSymbolName: 'bubble.left.fill',
+        ),
+        GlassBarItem(
+          icon: CupertinoIcons.person,
+          label: 'Profile',
+          nativeSymbolName: 'person.fill',
+        ),
+      ],
+      currentIndex: _selectedIndex == 2 ? 0 : toPackage(_selectedIndex),
+      onTap: (packageIndex) => _onItemTapped(toApp(packageIndex)),
+
+      // Нативная стеклянная кнопка «+» справа от панели
+      trailingActions: [
+        GlassActionButtonItem(
+          type: GlassActionIcon.custom,
+          icon: CupertinoIcons.add,
+          nativeSymbolName: 'plus',
+          semanticLabel: 'Create',
+          onTap: () => _onItemTapped(2),
+        ),
+      ],
+    );
+  }
+
+  // ============================================================
+  // 🎨 САМОПИСНАЯ ПАНЕЛЬ (Android + iOS < 26) — твой текущий код
+  // ============================================================
+  Widget _buildCustomGlassBar(BuildContext context) {
+    final bool isDark = _selectedIndex == 0 || _selectedIndex == 2;
+    final double screenWidth = MediaQuery.of(context).size.width - 48;
+    final double itemWidth = screenWidth / 5;
+    const double baseCircleWidth = 56;
+    const double baseCircleHeight = 50;
+    final double circleLeft = itemWidth * _selectedIndex + (itemWidth - baseCircleWidth) / 2;
+
+    return Obx(() {
+      final navController = Get.find<NavBarController>();
+      final v = navController.visibility.value;
+      final double scale = 0.85 + (0.15 * v);
+
+      return AnimatedScale(
+        scale: scale,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOutCubic,
+        alignment: Alignment.bottomCenter,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            24,
+            0,
+            24,
+            16 +
+                (!kIsWeb && Platform.isAndroid
+                    ? MediaQuery.viewPaddingOf(context).bottom
+                    : 0),
+          ),
+          child: Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.center,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(30),
+                child: BackdropFilter(
+                  filter: ui.ImageFilter.blur(sigmaX: 40, sigmaY: 40),
+                  child: Container(
+                    height: 64,
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? Colors.black.withOpacity(0.65)
+                          : Colors.white.withOpacity(0.85),
+                      borderRadius: BorderRadius.circular(30),
+                      border: Border.all(
+                        color: isDark
+                            ? Colors.white.withOpacity(0.1)
+                            : Colors.black.withOpacity(0.05),
+                        width: 0.5,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.15),
+                          blurRadius: 20,
+                          spreadRadius: 0,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
+                    ),
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+              ),
+              
+              AnimatedPositioned(
+                duration: const Duration(milliseconds: 500),
+                curve: Curves.easeOutCubic,
+                left: circleLeft,
+                child: Align(
+                  alignment: Alignment.center,
+                  child: AnimatedBuilder(
+                    animation: _scaleAnimation,
+                    builder: (context, child) {
+                      final double animatedHeight = baseCircleHeight * _scaleAnimation.value;
+                      return Container(
+                        width: baseCircleWidth,
+                        height: animatedHeight,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.rectangle,
+                          borderRadius: BorderRadius.circular(animatedHeight / 2),
+                          color: isDark
+                              ? Colors.white.withOpacity(0.12)
+                              : Colors.black.withOpacity(0.06),
+                          border: Border.all(
+                            color: isDark
+                                ? Colors.white.withOpacity(0.1)
+                                : Colors.black.withOpacity(0.05),
+                            width: 1,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+              
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: [
+                  _NavItem(
+                    index: 0,
+                    currentIndex: _selectedIndex,
+                    onTap: _onItemTapped,
+                    icon: Icons.home_outlined,
+                    activeIcon: Icons.home,
+                    isDark: isDark,
+                    isRefreshing: _isRefreshingFeed,
+                    isCustomHome: true,
+                  ),
+                  _NavItem(
+                    index: 1,
+                    currentIndex: _selectedIndex,
+                    onTap: _onItemTapped,
+                    icon: CupertinoIcons.search,
+                    activeIcon: CupertinoIcons.search,
+                    isDark: isDark,
+                    isRefreshing: false,
+                  ),
+                  _CenterButton(
+                    index: 2,
+                    currentIndex: _selectedIndex,
+                    onTap: _onItemTapped,
+                    icon: CupertinoIcons.add,
+                    isDark: isDark,
+                  ),
+                  _NavItem(
+                    index: 3,
+                    currentIndex: _selectedIndex,
+                    onTap: _onItemTapped,
+                    icon: CupertinoIcons.chat_bubble_2,
+                    activeIcon: CupertinoIcons.chat_bubble_2_fill,
+                    isDark: isDark,
+                    isRefreshing: false,
+                  ),
+                  _NavItem(
+                    index: 4,
+                    currentIndex: _selectedIndex,
+                    onTap: _onItemTapped,
+                    icon: CupertinoIcons.person,
+                    activeIcon: CupertinoIcons.person_fill,
+                    isDark: isDark,
+                    isRefreshing: _isRefreshingProfile,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    });
   }
 }
 
@@ -1016,12 +1034,7 @@ class _HomePainter extends CustomPainter {
       doorPath.lineTo(w * 0.62, h * 0.88);
       doorPath.close();
       
-      final combinedPath = Path.combine(
-        PathOperation.difference,
-        path,
-        doorPath,
-      );
-      
+      final combinedPath = Path.combine(PathOperation.difference, path, doorPath);
       canvas.drawPath(combinedPath, paint);
     } else {
       canvas.drawPath(path, paint);
