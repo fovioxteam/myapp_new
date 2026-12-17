@@ -31,6 +31,7 @@ import '../widgets/post_item.dart';
 import '../widgets/shimmer_loading.dart';
 import '../widgets/profile_posts_grid.dart';
 import '../widgets/user_name_with_badge.dart';
+import '../widgets/avatar_preview.dart'; // ✅ НОВОЕ: предпросмотр аватарки по зажатию
 import 'user_profile_screen.dart';
 import 'post_detail_screen.dart';
 import 'guest_profile_screen.dart';
@@ -218,6 +219,10 @@ class _ProfileScreenState extends State<ProfileScreen>
   bool _isOffline = false;
 
   final ScrollController _scrollController = ScrollController();
+
+  // ✅ НОВОЕ: предпросмотр аватарки по зажатию
+  final AvatarPreview _avatarPreview = AvatarPreview();
+  final GlobalKey _avatarKey = GlobalKey();
 
   Worker? _likedPostsWorker;
   Worker? _savedPostsWorker;
@@ -514,6 +519,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   @override
   void dispose() {
     print('📱 [ProfileScreen] DISPOSED');
+    _avatarPreview.dispose(); // ✅ НОВОЕ: убираем оверлей, если экран закрылся
     _tabController.dispose();
     _avatarSubscription?.cancel();
     _scrollController.dispose();
@@ -1032,10 +1038,19 @@ class _ProfileScreenState extends State<ProfileScreen>
                 _handleError('Failed to update avatar', error: e);
               }
             },
+            // ✅ НОВОЕ: зажатие открывает увеличенную аватарку, закрывается нажатием на фон
+            onLongPress: () => _avatarPreview.show(context, currentAvatar, _avatarKey),
             behavior: HitTestBehavior.opaque,
-            child: Stack(
+            child: ValueListenableBuilder<bool>(
+              valueListenable: _avatarPreview.isShowing,
+              builder: (context, showing, child) => Opacity(
+                opacity: showing ? 0.0 : 1.0, // прячем оригинал, пока открыта большая
+                child: child,
+              ),
+              child: Stack(
               children: [
                 ClipOval(
+                  key: _avatarKey,
                   child: CachedNetworkImage(
                     imageUrl: currentAvatar,
                     width: 96,
@@ -1069,6 +1084,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                   ),
                 ),
               ],
+            ),
             ),
           ),
           const SizedBox(width: 20),

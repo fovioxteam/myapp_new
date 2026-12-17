@@ -2,6 +2,7 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
@@ -39,7 +40,8 @@ class PostPreviewScreen extends StatefulWidget {
   State<PostPreviewScreen> createState() => _PostPreviewScreenState();
 }
 
-class _PostPreviewScreenState extends State<PostPreviewScreen> {
+class _PostPreviewScreenState extends State<PostPreviewScreen>
+    with SingleTickerProviderStateMixin {
   final FirebaseAuth _auth = FirebaseAuth.instance;
   final PostController _postController = Get.find<PostController>();
   
@@ -62,12 +64,47 @@ class _PostPreviewScreenState extends State<PostPreviewScreen> {
   bool _isVideoInitialized = false;
   bool _isVideoPlaying = false;
 
+  // ============================================================
+  // 🔥 PINCH-ЗУМ ВИДЕО (формат Auto ↔ Full)
+  // Масштаб 1.0  = формат Auto (весь кадр виден, по краям поля)
+  // Масштаб _coverScale = формат Full (видео заполняет весь экран)
+  // Раздвигать больше Full и сжимать меньше Auto нельзя (жёсткий предел).
+  // После отпускания пальцев видео «примагничивается» к ближайшему формату.
+  // ============================================================
+  double _videoScale = 1.0;            // текущий масштаб во время жеста/анимации
+  double _coverScale = 1.0;            // масштаб формата Full (считается по размеру экрана)
+  double _scaleAtGestureStart = 1.0;
+  bool _isPinching = false;
+  late final AnimationController _scaleAnimController;
+  Tween<double> _scaleTween = Tween<double>(begin: 1.0, end: 1.0);
+
   bool get _isVideo => widget.mediaType == MediaUploadType.video;
+
+  /// Масштаб в покое: определяется выбранным форматом
+  double get _restScale =>
+      (_fitModeForIndex[_currentIndex] ?? BoxFit.contain) == BoxFit.cover
+          ? _coverScale
+          : 1.0;
+
+  /// Масштаб, который нужно рисовать прямо сейчас
+  double get _effectiveVideoScale {
+    if (_isPinching || _scaleAnimController.isAnimating) return _videoScale;
+    return _restScale;
+  }
 
   @override
   void initState() {
     super.initState();
     _pageController = PageController();
+
+    _scaleAnimController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 220),
+    )..addListener(() {
+        if (_isPinching || !mounted) return;
+        final t = Curves.easeOutCubic.transform(_scaleAnimController.value);
+        setState(() => _videoScale = _scaleTween.transform(t));
+      });
     
     for (int i = 0; i < widget.selectedFiles.length; i++) {
       _fitModeForIndex[i] = BoxFit.contain;
@@ -87,6 +124,7 @@ class _PostPreviewScreenState extends State<PostPreviewScreen> {
 
   @override
   void dispose() {
+    _scaleAnimController.dispose();
     _pageController.dispose();
     _transformationController.dispose();
     _moveTimer?.cancel();
@@ -130,7 +168,70 @@ class _PostPreviewScreenState extends State<PostPreviewScreen> {
     });
   }
 
+  // ============================================================
+  // 🔥 Жесты щипка (двумя пальцами)
+  // ============================================================
+  void _animateVideoScaleTo(double target) {
+    _scaleTween = Tween<double>(begin: _videoScale, end: target);
+    _scaleAnimController.forward(from: 0);
+  }
+
+  void _onVideoScaleStart(ScaleStartDetails details) {
+    if (!_isVideoInitialized) return;
+    // Сначала запоминаем масштаб, который сейчас на экране, и только потом
+    // останавливаем анимацию (иначе видео дёрнется)
+    _videoScale = _effectiveVideoScale;
+    _scaleAnimController.stop();
+    _scaleAtGestureStart = _videoScale;
+    _isPinching = true;
+  }
+
+  void _onVideoScaleUpdate(ScaleUpdateDetails details) {
+    // Один палец не трогаем (он нужен для тегов и нажатия)
+    if (!_isPinching || details.pointerCount < 2) return;
+
+    final double maxScale = math.max(1.0, _coverScale);
+    final double next =
+        (_scaleAtGestureStart * details.scale).clamp(1.0, maxScale).toDouble();
+
+    if (next != _videoScale) {
+      setState(() => _videoScale = next);
+    }
+  }
+
+  void _onVideoScaleEnd(ScaleEndDetails details) {
+    // Остался хотя бы один палец: ждём, пока отпустят все
+    if (details.pointerCount > 0) return;
+    if (!_isPinching) return;
+    _isPinching = false;
+
+    final double span = _coverScale - 1.0;
+    final double progress = span <= 0.001 ? 0.0 : (_videoScale - 1.0) / span;
+    final bool toCover = progress >= 0.5;
+
+    final BoxFit newFit = toCover ? BoxFit.cover : BoxFit.contain;
+    final BoxFit oldFit = _fitModeForIndex[_currentIndex] ?? BoxFit.contain;
+
+    if (newFit != oldFit) {
+      HapticFeedback.selectionClick();
+    }
+
+    _animateVideoScaleTo(toCover ? _coverScale : 1.0);
+    setState(() {
+      _fitModeForIndex[_currentIndex] = newFit;
+    });
+
+    print('🔍 [PREVIEW] Pinch ended -> ${toCover ? "Full (cover)" : "Auto (contain)"}');
+  }
+
   void _toggleFitMode() {
+    if (_isVideo) {
+      final bool toCover =
+          (_fitModeForIndex[_currentIndex] ?? BoxFit.contain) == BoxFit.contain;
+      _videoScale = _effectiveVideoScale;
+      _animateVideoScaleTo(toCover ? _coverScale : 1.0);
+    }
+
     setState(() {
       final currentFit = _fitModeForIndex[_currentIndex] ?? BoxFit.contain;
       
@@ -302,77 +403,96 @@ class _PostPreviewScreenState extends State<PostPreviewScreen> {
       );
     }
 
-    final isFullScreen = fitMode == BoxFit.cover;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final double sw = constraints.maxWidth;
+        final double sh = constraints.maxHeight;
+        final double ar = _videoController!.value.aspectRatio;
 
-    return GestureDetector(
-      onTap: _toggleVideoPlayback,
-      child: Container(
-        color: Colors.black,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Center(
-              child: isFullScreen
-                  ? SizedBox.expand(
-                      child: FittedBox(
-                        fit: BoxFit.cover,
-                        child: SizedBox(
-                          width: _videoController!.value.size.width,
-                          height: _videoController!.value.size.height,
-                          child: VideoPlayer(_videoController!),
-                        ),
-                      ),
-                    )
-                  : AspectRatio(
-                      aspectRatio: _videoController!.value.aspectRatio,
+        // Размер видео в формате Auto (вписано целиком)
+        final double dw;
+        final double dh;
+        if (sw / sh > ar) {
+          dh = sh;
+          dw = sh * ar;
+        } else {
+          dw = sw;
+          dh = sw / ar;
+        }
+
+        // Во сколько раз нужно увеличить, чтобы видео заполнило экран (формат Full)
+        _coverScale = math.max(sw / dw, sh / dh);
+
+        final double scale = _effectiveVideoScale
+            .clamp(1.0, math.max(1.0, _coverScale))
+            .toDouble();
+
+        return GestureDetector(
+          onTap: _toggleVideoPlayback,
+          onScaleStart: _onVideoScaleStart,
+          onScaleUpdate: _onVideoScaleUpdate,
+          onScaleEnd: _onVideoScaleEnd,
+          child: Container(
+            color: Colors.black,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Center(
+                  child: Transform.scale(
+                    scale: scale,
+                    child: AspectRatio(
+                      aspectRatio: ar,
                       child: VideoPlayer(_videoController!),
-                    ),
-            ),
-            
-            if (tagsForThisImage.isNotEmpty)
-              PostTagsOverlay(
-                tags: tagsForThisImage,
-                isVisible: true,
-                onTagTap: (tag) {
-                  print('🔗 [PREVIEW] Tag tapped: ${tag.url}');
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => WebViewScreen(
-                        url: tag.url,
-                        title: tag.displayName,
-                      ),
-                    ),
-                  );
-                },
-                onTagMoved: _onTagMoved,
-              ),
-            
-            Center(
-              child: AnimatedOpacity(
-                opacity: _isVideoPlaying ? 0.0 : 0.7,
-                duration: const Duration(milliseconds: 300),
-                child: GestureDetector(
-                  onTap: _toggleVideoPlayback,
-                  child: Container(
-                    width: 50,
-                    height: 50,
-                    decoration: const BoxDecoration(
-                      color: Colors.transparent,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      Icons.play_arrow,
-                      color: Colors.white.withOpacity(0.6),
-                      size: 60,
                     ),
                   ),
                 ),
-              ),
+                
+                if (tagsForThisImage.isNotEmpty)
+                  PostTagsOverlay(
+                    tags: tagsForThisImage,
+                    isVisible: true,
+                    onTagTap: (tag) {
+                      print('🔗 [PREVIEW] Tag tapped: ${tag.url}');
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => WebViewScreen(
+                            url: tag.url,
+                            title: tag.displayName,
+                          ),
+                        ),
+                      );
+                    },
+                    onTagMoved: _onTagMoved,
+                  ),
+                
+                Center(
+                  child: AnimatedOpacity(
+                    opacity: _isVideoPlaying ? 0.0 : 0.7,
+                    duration: const Duration(milliseconds: 300),
+                    child: GestureDetector(
+                      onTap: _toggleVideoPlayback,
+                      child: Container(
+                        width: 50,
+                        height: 50,
+                        decoration: const BoxDecoration(
+                          color: Colors.transparent,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Icons.play_arrow,
+                          color: Colors.white.withOpacity(0.6),
+                          size: 60,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 
@@ -523,7 +643,7 @@ class _PostPreviewScreenState extends State<PostPreviewScreen> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
+                        const Text(
                           'Next',
                           style: TextStyle(
                             color: Colors.white,
