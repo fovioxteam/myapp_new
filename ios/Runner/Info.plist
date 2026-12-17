@@ -123,5 +123,9 @@
         <!-- ПОДДЕРЖКА МНОГООКОННОСТИ И БЭДЖЕЙ -->
         <key>UIApplicationSupportsMultipleScenes</key>
         <false/>
+
+        <!-- ШИФРОВАНИЕ (EXPORT COMPLIANCE) -->
+        <key>ITSAppUsesNonExemptEncryption</key>
+        <false/>
     </dict>
 </plist>
