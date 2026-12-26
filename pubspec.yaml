@@ -1,4 +1,4 @@
-﻿name: myapp_new
+name: myapp_new
 description: A new Flutter project
 publish_to: 'none'
 
@@ -29,6 +29,8 @@ dependencies:
   # UI & Design
   cupertino_icons: ^1.0.6
   sf_symbols: ^0.2.0
+  phosphor_icons: ^3.0.1
+  cupertino_native_better: ^2.26.0
   get: ^4.6.5
   animations: ^2.0.7
   google_fonts: ^7.0.2
@@ -77,7 +79,7 @@ dependencies:
 
   # App icon generator
   flutter_launcher_icons: ^0.14.4
-  
+
   # Video & Audio
   crypto: ^3.0.7
   preload_page_view: ^0.2.0
@@ -99,7 +101,6 @@ dependencies:
   video_transcoder:
     path: plugins/video_transcoder
   get_storage: ^2.1.1
-  glass_bottom_navigation: ^0.2.0
   device_info_plus: ^12.4.0
 
 dependency_overrides:
@@ -122,7 +123,19 @@ flutter:
     - assets/splash/
     - assets/logo/
 
-# ========== РРљРћРќРљРђ РџР РР›РћР–Р•РќРРЇ ==========
+  # Android font (Inter). Uncomment ONLY after you put the files into assets/fonts/
+  # fonts:
+  #   - family: Inter
+  #     fonts:
+  #       - asset: assets/fonts/Inter-Regular.ttf
+  #       - asset: assets/fonts/Inter-Medium.ttf
+  #         weight: 500
+  #       - asset: assets/fonts/Inter-SemiBold.ttf
+  #         weight: 600
+  #       - asset: assets/fonts/Inter-Bold.ttf
+  #         weight: 700
+
+# ========== APP ICON ==========
 flutter_launcher_icons:
   android: true
   ios: true
@@ -131,18 +144,18 @@ flutter_launcher_icons:
   adaptive_icon_background: "#FFFFFF"
   adaptive_icon_foreground: "assets/logo/app_icon.png"
   min_sdk_android: 21
-  
+
   web:
     generate: true
     image_path: "assets/logo/app_icon_512.png"
     background_color: "#FFFFFF"
     theme_color: "#000000"
-  
+
   windows:
     generate: true
     image_path: "assets/logo/app_icon.png"
     icon_size: 48
-  
+
   macos:
     generate: true
     image_path: "assets/logo/app_icon.png"

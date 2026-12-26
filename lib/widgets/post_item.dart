@@ -15,6 +15,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:get/get.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:visibility_detector/visibility_detector.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../services/metrics_service.dart';
 import '../controllers/post_controller.dart';
@@ -30,6 +31,27 @@ import 'user_name_with_badge.dart';
 import 'video_player_widget.dart';
 
 import '../main.dart';
+
+// ============================================================
+// 🎨 ИКОНКИ ДЕЙСТВИЙ В ЛЕНТЕ (Phosphor)
+// Контур у обычной иконки, заливка у активной (лайк, сохранение).
+// true = контур Bold (плотнее), false = Regular (тоньше)
+// Иконка тегов (звёздочки) остаётся прежней.
+// ============================================================
+const bool _feedBoldOutline = true;
+
+class _FeedIcons {
+  static const IconData heartOutline =
+      _feedBoldOutline ? PhosphorIconsBold.heart : PhosphorIconsRegular.heart;
+  static const IconData heartFill = PhosphorIconsFill.heart;
+
+  static const IconData comment =
+      _feedBoldOutline ? PhosphorIconsBold.chatCircle : PhosphorIconsRegular.chatCircle;
+
+  static const IconData saveOutline =
+      _feedBoldOutline ? PhosphorIconsBold.bookmarkSimple : PhosphorIconsRegular.bookmarkSimple;
+  static const IconData saveFill = PhosphorIconsFill.bookmarkSimple;
+}
 
 mixin SafeActionMixin {
   final Map<String, bool> _actionInProgress = {};
@@ -255,6 +277,42 @@ class _PostItemState extends State<PostItem>
       mode = fitModes.first?.toString() ?? 'contain';
     }
     return mode == 'cover' ? BoxFit.cover : BoxFit.contain;
+  }
+
+  // ============================================================
+  // 🎬 Размер видео, который выбрал автор (хранится в fitModes строкой):
+  //   'contain'               → Auto
+  //   'cover'                 → Full
+  //   'zoom:уровень:panX:panY' → промежуточный размер и/или сдвиг кадра
+  // ============================================================
+  _VideoLayout _getVideoLayout(int index) {
+    final fitModes = widget.post['fitModes'] as List? ?? [];
+    String mode = 'contain';
+    if (index < fitModes.length) {
+      mode = fitModes[index]?.toString() ?? 'contain';
+    } else if (fitModes.isNotEmpty) {
+      mode = fitModes.first?.toString() ?? 'contain';
+    }
+
+    if (mode == 'cover') return const _VideoLayout(1.0, 0.0, 0.0);
+
+    if (mode.startsWith('zoom:')) {
+      final parts = mode.split(':');
+      if (parts.length == 4) {
+        final level = double.tryParse(parts[1]);
+        final px = double.tryParse(parts[2]);
+        final py = double.tryParse(parts[3]);
+        if (level != null && px != null && py != null) {
+          return _VideoLayout(
+            level.clamp(0.0, 1.0).toDouble(),
+            px.clamp(-1.0, 1.0).toDouble(),
+            py.clamp(-1.0, 1.0).toDouble(),
+          );
+        }
+      }
+    }
+
+    return const _VideoLayout(0.0, 0.0, 0.0);
   }
 
   void _initAnimations() {
@@ -606,12 +664,16 @@ class _PostItemState extends State<PostItem>
     if (videoUrl == null || videoUrl.isEmpty) {
       return Container(color: Colors.black, child: const Center(child: Text('Video unavailable', style: TextStyle(color: Colors.white70))));
     }
+    final layout = _getVideoLayout(_currentCarouselIndex);
     return VideoPlayerWidget(
       videoUrl: videoUrl,
       showControls: true,
       isVisible: _isCurrentlyVisible,
       thumbnailUrl: _getThumbnailUrl(),
       fit: _getFitModeForIndex(_currentCarouselIndex),
+      sizeLevel: layout.level,
+      panX: layout.panX,
+      panY: layout.panY,
     );
   }
 
@@ -686,7 +748,7 @@ class _PostItemState extends State<PostItem>
                           angle: _heartRotationAnimation.value,
                           child: Opacity(
                             opacity: _heartOpacityAnimation.value,
-                            child: Transform.scale(scale: _heartScaleAnimation.value, child: const Icon(Icons.favorite, color: Color(0xFFFF2D55), size: 100)),
+                            child: Transform.scale(scale: _heartScaleAnimation.value, child: const Icon(_FeedIcons.heartFill, color: Color(0xFFFF2D55), size: 100)),
                           ),
                         ),
                       );
@@ -765,7 +827,7 @@ class _PostItemState extends State<PostItem>
                           angle: _heartRotationAnimation.value,
                           child: Opacity(
                             opacity: _heartOpacityAnimation.value,
-                            child: Transform.scale(scale: _heartScaleAnimation.value, child: const Icon(Icons.favorite, color: Color(0xFFFF2D55), size: 100)),
+                            child: Transform.scale(scale: _heartScaleAnimation.value, child: const Icon(_FeedIcons.heartFill, color: Color(0xFFFF2D55), size: 100)),
                           ),
                         ),
                       );
@@ -1179,11 +1241,11 @@ class _PostItemState extends State<PostItem>
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            _buildActionButton(onTap: _toggleLike, icon: isLiked ? Icons.favorite : Icons.favorite_border, count: (freshPost['likes'] ?? 0) as int, scaleAnimation: _likeIconScale, iconSize: 36),
+            _buildActionButton(onTap: _toggleLike, icon: isLiked ? _FeedIcons.heartFill : _FeedIcons.heartOutline, count: (freshPost['likes'] ?? 0) as int, scaleAnimation: _likeIconScale, iconSize: 36),
             const SizedBox(height: 18),
-            _buildActionButton(onTap: _showCommentsSheet, icon: CupertinoIcons.chat_bubble, count: (freshPost['comments'] ?? 0) as int, iconSize: 32),
+            _buildActionButton(onTap: _showCommentsSheet, icon: _FeedIcons.comment, count: (freshPost['comments'] ?? 0) as int, iconSize: 32),
             const SizedBox(height: 18),
-            _buildActionButton(onTap: _toggleSave, icon: isSaved ? Icons.bookmark : Icons.bookmark_border, count: (freshPost['saves'] ?? 0) as int, scaleAnimation: _saveIconScale, iconSize: 32),
+            _buildActionButton(onTap: _toggleSave, icon: isSaved ? _FeedIcons.saveFill : _FeedIcons.saveOutline, count: (freshPost['saves'] ?? 0) as int, scaleAnimation: _saveIconScale, iconSize: 32),
             if (hasTagsForThisImage) ...[
               const SizedBox(height: 18),
               RepaintBoundary(
@@ -1344,4 +1406,11 @@ class _FeedWhiteBadgePainter extends CustomPainter {
   }
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _VideoLayout {
+  final double level;
+  final double panX;
+  final double panY;
+  const _VideoLayout(this.level, this.panX, this.panY);
 }

@@ -65,64 +65,104 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
   bool _isVideoPlaying = false;
 
   // ============================================================
-  // 🔥 СВОБОДНЫЙ ЗУМ И ПЕРЕМЕЩЕНИЕ ВИДЕО
-  // _videoScale  — множитель относительно формата Auto (1.0 = вписано целиком)
-  // _videoOffset — сдвиг от центра экрана в логических пикселях
-  // Значения НЕ сбрасываются после жеста — видео остаётся там, где вы его оставили.
-  // Кнопка Auto/Full внизу справа плавно возвращает к готовым форматам.
+  // 🔥 РАЗМЕР ВИДЕО: ВЫБОР ИЗ ГОТОВЫХ ШАГОВ
+  //
+  // Все шаги пропорциональные: видео только увеличивается без искажений.
+  //   0.0  = Auto (видео вписано целиком, по краям поля)
+  //   1.0  = Full (видео заполняет весь экран)
+  //   между ними 3 промежуточных шага.
+  // Меньше Auto и больше Full нельзя. Это и есть «крайние края».
+  //
+  // Когда видео крупнее экрана, его можно двигать пальцем, чтобы выбрать,
+  // какая часть кадра видна. Сдвиг ограничен так, чтобы у видео никогда
+  // не появлялись пустые края.
+  //
+  // Щипок двумя пальцами тоже выбирает размер: после отпускания
+  // видео «примагничивается» к ближайшему шагу.
+  //
+  // Сохраняется в post['fitModes'] в виде строки:
+  //   'contain'                  → Auto
+  //   'cover'                    → Full по центру
+  //   'zoom:уровень:panX:panY'   → промежуточный шаг и/или сдвиг кадра
+  // (старые версии приложения читают такие строки как contain)
   // ============================================================
-  double _videoScale = 1.0;
-  Offset _videoOffset = Offset.zero;
-  double _coverScale = 1.0; // масштаб формата Full (считается по размеру экрана)
+  static const List<double> _sizeLevels = [0.0, 0.25, 0.5, 0.75, 1.0];
+
+  double _sizeLevel = 0.0; // выбранный шаг
+  double _panX = 0.0; // сдвиг кадра от -1 до 1 (доля от допустимого)
+  double _panY = 0.0;
+
+  double _coverScale = 1.0; // масштаб формата Full (по размеру экрана)
   double _viewW = 0;
   double _viewH = 0;
   double _videoW = 0; // размер видео в формате Auto
   double _videoH = 0;
 
-  bool _videoCustom = false; // пользователь настроил размер вручную
+  // Состояние жеста и анимации (то, что рисуется прямо сейчас)
+  double _videoScale = 1.0;
+  Offset _videoOffset = Offset.zero;
+  bool _inGesture = false;
+  bool _didPinch = false;
 
-  // Состояние жеста
   double _gestureStartScale = 1.0;
   Offset _gestureStartOffset = Offset.zero;
   Offset _gestureStartFocal = Offset.zero;
 
-  // Анимация перехода к Auto / Full
   late final AnimationController _animController;
   Tween<double> _scaleTween = Tween<double>(begin: 1.0, end: 1.0);
   Tween<Offset> _offsetTween = Tween<Offset>(begin: Offset.zero, end: Offset.zero);
 
-  static const double _minScale = 0.5;
-  double get _maxScale => math.max(3.0, _coverScale * 3);
-
   bool get _isVideo => widget.mediaType == MediaUploadType.video;
 
-  /// Видео сейчас в формате Full?
-  bool get _videoIsCover =>
-      !_videoCustom && (_fitModeForIndex[_currentIndex] ?? BoxFit.contain) == BoxFit.cover;
+  /// Есть ли вообще из чего выбирать (видео уже совпадает с экраном по пропорциям?)
+  bool get _canResize => _coverScale > 1.01;
 
-  /// Подпись и иконка кнопки формата
+  double get _targetScale => 1.0 + _sizeLevel * (_coverScale - 1.0);
+
+  double _maxPanX(double scale) => math.max(0.0, (_videoW * scale - _viewW) / 2);
+  double _maxPanY(double scale) => math.max(0.0, (_videoH * scale - _viewH) / 2);
+
+  Offset get _targetOffset {
+    final double s = _targetScale;
+    return Offset(_panX * _maxPanX(s), _panY * _maxPanY(s));
+  }
+
+  bool get _isAnimating => _animController.isAnimating;
+
+  /// То, что рисуется прямо сейчас
+  double get _renderScale => (_inGesture || _isAnimating) ? _videoScale : _targetScale;
+  Offset get _renderOffset => (_inGesture || _isAnimating) ? _videoOffset : _targetOffset;
+
+  /// Подпись и иконка кнопки размера
   String get _fitLabel {
-    if (_isVideo && _videoCustom) return 'Free';
+    if (_isVideo) {
+      if (_sizeLevel <= 0.01) return 'Auto';
+      if (_sizeLevel >= 0.99) return 'Full';
+      return '${(_sizeLevel * 100).round()}%';
+    }
     return (_fitModeForIndex[_currentIndex] ?? BoxFit.contain) == BoxFit.contain
         ? 'Auto'
         : 'Full';
   }
 
   IconData get _fitIcon {
-    if (_isVideo && _videoCustom) return Icons.open_with;
+    if (_isVideo) {
+      if (_sizeLevel <= 0.01) return Icons.aspect_ratio;
+      if (_sizeLevel >= 0.99) return Icons.fullscreen;
+      return Icons.zoom_out_map;
+    }
     return (_fitModeForIndex[_currentIndex] ?? BoxFit.contain) == BoxFit.contain
         ? Icons.aspect_ratio
         : Icons.fullscreen;
   }
 
-  /// Параметры трансформации видео для сохранения вместе с постом.
-  /// dx/dy — доля от ширины/высоты экрана, чтобы на любом устройстве
-  /// видео ложилось одинаково.
-  Map<String, double> get videoTransform => {
-        'scale': _videoScale,
-        'dx': _viewW > 0 ? _videoOffset.dx / _viewW : 0.0,
-        'dy': _viewH > 0 ? _videoOffset.dy / _viewH : 0.0,
-      };
+  /// Код размера видео для fitModes
+  String get _videoLayoutCode {
+    if (_sizeLevel <= 0.001) return 'contain';
+    final bool noPan = _panX.abs() < 0.005 && _panY.abs() < 0.005;
+    if (_sizeLevel >= 0.999 && noPan) return 'cover';
+    return 'zoom:${_sizeLevel.toStringAsFixed(3)}:${_panX.toStringAsFixed(3)}:${_panY.toStringAsFixed(3)}';
+  }
 
   @override
   void initState() {
@@ -204,84 +244,146 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
   }
 
   // ============================================================
-  // 🔥 Жесты: щипок = масштаб, перетаскивание = перемещение
+  // 🔥 Выбор размера видео
   // ============================================================
-  void _animateVideoTo(double scale, Offset offset) {
-    _scaleTween = Tween<double>(begin: _videoScale, end: scale);
-    _offsetTween = Tween<Offset>(begin: _videoOffset, end: offset);
+  void _animateVideoTo(
+    double scale,
+    Offset offset, {
+    double? fromScale,
+    Offset? fromOffset,
+  }) {
+    _scaleTween = Tween<double>(begin: fromScale ?? _renderScale, end: scale);
+    _offsetTween = Tween<Offset>(begin: fromOffset ?? _renderOffset, end: offset);
     _animController.forward(from: 0);
   }
 
-  /// Не даём унести видео полностью за экран
+  double _snapLevel(double raw) {
+    double best = _sizeLevels.first;
+    double bestDist = (raw - best).abs();
+    for (final l in _sizeLevels) {
+      final d = (raw - l).abs();
+      if (d < bestDist) {
+        best = l;
+        bestDist = d;
+      }
+    }
+    return best;
+  }
+
+  void _selectLevel(double level) {
+    if (!_isVideo || !_canResize) return;
+    if ((level - _sizeLevel).abs() < 0.01) return;
+
+    final double fromScale = _renderScale;
+    final Offset fromOffset = _renderOffset;
+
+    HapticFeedback.selectionClick();
+    setState(() => _sizeLevel = level);
+    _animateVideoTo(_targetScale, _targetOffset, fromScale: fromScale, fromOffset: fromOffset);
+  }
+
+  /// Кнопка справа: по кругу Auto → 25% → 50% → 75% → Full → Auto
+  void _cycleLevel() {
+    int index = 0;
+    double bestDist = double.infinity;
+    for (int i = 0; i < _sizeLevels.length; i++) {
+      final d = (_sizeLevels[i] - _sizeLevel).abs();
+      if (d < bestDist) {
+        bestDist = d;
+        index = i;
+      }
+    }
+    _selectLevel(_sizeLevels[(index + 1) % _sizeLevels.length]);
+  }
+
+  /// Не даём сдвинуть видео так, чтобы появились пустые края
   Offset _clampOffset(Offset o, double scale) {
-    final double maxX = math.max(0.0, (_videoW * scale + _viewW) / 2 - 80);
-    final double maxY = math.max(0.0, (_videoH * scale + _viewH) / 2 - 80);
+    final double mx = _maxPanX(scale);
+    final double my = _maxPanY(scale);
     return Offset(
-      o.dx.clamp(-maxX, maxX).toDouble(),
-      o.dy.clamp(-maxY, maxY).toDouble(),
+      o.dx.clamp(-mx, mx).toDouble(),
+      o.dy.clamp(-my, my).toDouble(),
     );
   }
 
   void _onVideoScaleStart(ScaleStartDetails details) {
-    if (!_isVideoInitialized) return;
+    if (!_isVideoInitialized || !_canResize) return;
+
+    _videoScale = _renderScale;
+    _videoOffset = _renderOffset;
     _animController.stop();
+
+    if (!_inGesture) _didPinch = false;
+    _inGesture = true;
+
     _gestureStartScale = _videoScale;
     _gestureStartOffset = _videoOffset;
     _gestureStartFocal = details.localFocalPoint;
   }
 
   void _onVideoScaleUpdate(ScaleUpdateDetails details) {
-    if (!_isVideoInitialized || _viewW == 0) return;
+    if (!_inGesture || _viewW == 0) return;
+    if (details.pointerCount >= 2) _didPinch = true;
 
     final Offset center = Offset(_viewW / 2, _viewH / 2);
 
-    final double newScale =
-        (_gestureStartScale * details.scale).clamp(_minScale, _maxScale).toDouble();
+    // Размер ограничен жёстко: не меньше Auto и не больше Full
+    final double newScale = (_gestureStartScale * details.scale)
+        .clamp(1.0, math.max(1.0, _coverScale))
+        .toDouble();
 
-    // Точка видео под пальцами в момент старта жеста…
+    // Точка видео под пальцами в начале жеста остаётся под пальцами
     final Offset f0 = _gestureStartFocal - center;
     final Offset p = (f0 - _gestureStartOffset) / _gestureStartScale;
-    // …должна остаться под пальцами и сейчас
     final Offset f1 = details.localFocalPoint - center;
     final Offset newOffset = _clampOffset(f1 - p * newScale, newScale);
 
     setState(() {
       _videoScale = newScale;
       _videoOffset = newOffset;
-      _videoCustom = true;
     });
   }
 
   void _onVideoScaleEnd(ScaleEndDetails details) {
     if (details.pointerCount > 0) return; // ждём, пока отпустят все пальцы
+    if (!_inGesture) return;
 
-    // Если случайно попали почти ровно в Auto или Full, аккуратно «защёлкиваем»
-    final bool nearOffset = _videoOffset.distance < 6;
-    final bool nearAuto = (_videoScale - 1.0).abs() < 0.03 && nearOffset;
-    final bool nearCover = (_videoScale - _coverScale).abs() < 0.03 && nearOffset;
+    final double endScale = _videoScale;
+    final Offset endOffset = _videoOffset;
 
-    if (nearAuto || nearCover) {
-      HapticFeedback.selectionClick();
-      _animateVideoTo(nearCover ? _coverScale : 1.0, Offset.zero);
-      setState(() {
-        _videoCustom = false;
-        _fitModeForIndex[_currentIndex] = nearCover ? BoxFit.cover : BoxFit.contain;
-      });
+    // Сдвиг запоминаем как долю от допустимого, чтобы он не зависел от размера экрана
+    final double mx = _maxPanX(endScale);
+    final double my = _maxPanY(endScale);
+    final double px = mx > 0 ? (endOffset.dx / mx).clamp(-1.0, 1.0).toDouble() : _panX;
+    final double py = my > 0 ? (endOffset.dy / my).clamp(-1.0, 1.0).toDouble() : _panY;
+
+    // После щипка выбираем ближайший из готовых размеров
+    double level = _sizeLevel;
+    if (_didPinch && _coverScale > 1.0) {
+      level = _snapLevel((endScale - 1.0) / (_coverScale - 1.0));
     }
-    // Иначе ничего не сбрасываем: видео остаётся там, где его оставили
+
+    final bool levelChanged = (level - _sizeLevel).abs() > 0.01;
+    if (levelChanged) HapticFeedback.selectionClick();
+
+    _inGesture = false;
+    setState(() {
+      _sizeLevel = level;
+      _panX = px;
+      _panY = py;
+    });
+
+    _animateVideoTo(
+      _targetScale,
+      _targetOffset,
+      fromScale: endScale,
+      fromOffset: endOffset,
+    );
   }
 
   void _toggleFitMode() {
     if (_isVideo) {
-      // Free или Full -> Auto, Auto -> Full
-      final bool toCover = !_videoCustom &&
-          (_fitModeForIndex[_currentIndex] ?? BoxFit.contain) == BoxFit.contain;
-
-      _animateVideoTo(toCover ? _coverScale : 1.0, Offset.zero);
-      setState(() {
-        _videoCustom = false;
-        _fitModeForIndex[_currentIndex] = toCover ? BoxFit.cover : BoxFit.contain;
-      });
+      _cycleLevel();
       return;
     }
 
@@ -317,11 +419,11 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
   void _navigateToCaption() {
     final List<String> fitModes = [];
     for (int i = 0; i < widget.selectedFiles.length; i++) {
-      BoxFit fit = _fitModeForIndex[i] ?? BoxFit.contain;
-      // Для видео: если размер подогнан вручную, считаем «cover», когда он не меньше Full
-      if (_isVideo && i == 0 && _videoCustom) {
-        fit = _videoScale >= _coverScale - 0.01 ? BoxFit.cover : BoxFit.contain;
+      if (_isVideo && i == 0) {
+        fitModes.add(_videoLayoutCode);
+        continue;
       }
+      final fit = _fitModeForIndex[i] ?? BoxFit.contain;
       fitModes.add(fit == BoxFit.contain ? 'contain' : 'cover');
     }
 
@@ -330,7 +432,7 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
     print('📱 [PREVIEW] Media type: ${widget.mediaType}');
     print('📱 [PREVIEW] Total files: ${widget.selectedFiles.length}');
     print('📱 [PREVIEW] Tags count: ${_tags.length}');
-    if (_isVideo) print('📱 [PREVIEW] Video transform: $videoTransform');
+    print('📱 [PREVIEW] fitModes: $fitModes');
 
     if (_tags.isNotEmpty) {
       print('📱 [PREVIEW] Tags details:');
@@ -348,9 +450,6 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
           fitModes: fitModes,
           tags: _tags,
           mediaType: widget.mediaType,
-          // TODO: добавьте в PostCaptionScreen необязательный параметр
-          // `Map<String, double>? videoTransform` и раскомментируйте строку:
-          // videoTransform: _isVideo ? videoTransform : null,
         ),
       ),
     ).then((_) {
@@ -447,6 +546,11 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
     }
   }
 
+  Matrix4 _matrix(Offset offset, double scale) {
+    return Matrix4.translationValues(offset.dx, offset.dy, 0.0)
+        .multiplied(Matrix4.diagonal3Values(scale, scale, 1.0));
+  }
+
   Widget _buildVideoItem(File file, BoxFit fitMode, List<PostTag> tagsForThisImage) {
     if (!_isVideoInitialized || _videoController == null) {
       return Container(
@@ -485,13 +589,11 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
         _viewH = sh;
         _videoW = dw;
         _videoH = dh;
-        // Во сколько раз нужно увеличить, чтобы видео заполнило экран (формат Full)
+        // Во сколько раз нужно увеличить, чтобы видео заполнило экран (Full)
         _coverScale = math.max(sw / dw, sh / dh);
 
-        // В режиме Full при первом показе подгоняем масштаб под реальный размер экрана
-        if (_videoIsCover && !_animController.isAnimating && (_videoScale - _coverScale).abs() > 0.001) {
-          _videoScale = _coverScale;
-        }
+        final double rs = _renderScale;
+        final Offset ro = _renderOffset;
 
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -508,9 +610,7 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
                   child: Center(
                     child: Transform(
                       alignment: Alignment.center,
-                      transform: Matrix4.identity()
-                        ..translate(_videoOffset.dx, _videoOffset.dy)
-                        ..scale(_videoScale, _videoScale),
+                      transform: _matrix(ro, rs),
                       child: SizedBox(
                         width: dw,
                         height: dh,
@@ -520,6 +620,7 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
                   ),
                 ),
 
+                // Ссылки лежат в координатах экрана и не зависят от размера видео
                 if (tagsForThisImage.isNotEmpty)
                   PostTagsOverlay(
                     tags: tagsForThisImage,
@@ -640,6 +741,41 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
     );
   }
 
+  /// Выбор размера видео: 5 шагов от Auto до Full
+  Widget _buildSizeSelector() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(0.45),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: List.generate(_sizeLevels.length, (i) {
+          final double level = _sizeLevels[i];
+          final bool selected = (level - _sizeLevel).abs() < 0.01;
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _selectLevel(level),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 150),
+                width: 14,
+                height: 10.0 + 5.0 * i,
+                decoration: BoxDecoration(
+                  color: selected ? Colors.white : Colors.white.withOpacity(0.35),
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+            ),
+          );
+        }),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -750,7 +886,7 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Auto / Full / Free
+                // Размер: Auto / 25% / 50% / 75% / Full
                 _buildRightIcon(
                   icon: _fitIcon,
                   label: _fitLabel,
@@ -777,6 +913,15 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
               ],
             ),
           ),
+
+          // Выбор размера видео (только если есть из чего выбирать)
+          if (_isVideo && _isVideoInitialized && _canResize)
+            Positioned(
+              bottom: 40 + MediaQuery.of(context).padding.bottom,
+              left: 0,
+              right: 0,
+              child: Center(child: _buildSizeSelector()),
+            ),
 
           // Индикаторы карусели
           if (widget.selectedFiles.length > 1 && !_isVideo)

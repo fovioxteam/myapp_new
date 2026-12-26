@@ -8,6 +8,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:get/get.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 
 import 'user_profile_screen.dart';
 import 'post_detail_screen.dart';
@@ -18,6 +19,9 @@ import '../services/algolia_service.dart';
 import '../extensions/safe_extensions.dart';
 import '../models/post_tag.dart';
 import '../widgets/post_tags_overlay.dart';
+
+// Цвет фона поисковой строки (светло-серый). Подкрутите под себя.
+const Color _searchBarColor = Color(0xFFEFEFF2);
 
 class SearchScreen extends StatefulWidget {
   const SearchScreen({super.key});
@@ -481,6 +485,63 @@ class _SearchScreenState extends State<SearchScreen>
     }
   }
 
+  // ============================================================
+  // 🔎 ПОИСКОВАЯ СТРОКА: светло-серая, сильно скруглённая, без обводки
+  // Обводка раньше появлялась из темы приложения (inputDecorationTheme),
+  // поэтому все состояния границы здесь отключены явно.
+  // ============================================================
+  Widget _buildSearchBar() {
+    return Container(
+      height: 44,
+      decoration: BoxDecoration(
+        color: _searchBarColor,
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: TextField(
+        controller: _searchController,
+        focusNode: _searchFocusNode,
+        textAlignVertical: TextAlignVertical.center,
+        cursorColor: Colors.black,
+        style: const TextStyle(color: Colors.black87, fontSize: 16),
+        decoration: InputDecoration(
+          hintText: 'Search',
+          hintStyle: const TextStyle(color: Colors.black45, fontSize: 16),
+          filled: false,
+          isDense: true,
+          prefixIcon: const Padding(
+            padding: EdgeInsets.only(left: 14, right: 8),
+            child: Icon(PhosphorIconsBold.magnifyingGlass, color: Colors.black45, size: 20),
+          ),
+          prefixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
+          suffixIcon: _searchQuery.isNotEmpty
+              ? GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _clearSearch,
+                  child: const Padding(
+                    padding: EdgeInsets.only(left: 8, right: 14),
+                    child: Icon(PhosphorIconsFill.xCircle, color: Colors.black38, size: 18),
+                  ),
+                )
+              : null,
+          suffixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
+          border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
+          disabledBorder: InputBorder.none,
+          errorBorder: InputBorder.none,
+          focusedErrorBorder: InputBorder.none,
+          contentPadding: const EdgeInsets.symmetric(vertical: 12),
+        ),
+        onChanged: _onSearchChanged,
+        onSubmitted: (value) {
+          if (value.trim().isNotEmpty) {
+            _addToSearchHistory(value.trim());
+          }
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -498,37 +559,7 @@ class _SearchScreenState extends State<SearchScreen>
               bottom: 8,
             ),
             color: Colors.white,
-            child: Container(
-              height: 44,
-              decoration: BoxDecoration(
-                color: const Color(0xFFF2F2F7),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: TextField(
-                controller: _searchController,
-                focusNode: _searchFocusNode,
-                style: const TextStyle(color: Colors.black87, fontSize: 16),
-                decoration: InputDecoration(
-                  hintText: "Search users or posts...",
-                  hintStyle: const TextStyle(color: Colors.black54),
-                  prefixIcon: const Icon(Icons.search, color: Colors.black54, size: 22),
-                  suffixIcon: _searchQuery.isNotEmpty
-                      ? IconButton(
-                          icon: const Icon(Icons.clear, color: Colors.black54, size: 20),
-                          onPressed: _clearSearch,
-                        )
-                      : null,
-                  border: InputBorder.none,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                ),
-                onChanged: _onSearchChanged,
-                onSubmitted: (value) {
-                  if (value.trim().isNotEmpty) {
-                    _addToSearchHistory(value.trim());
-                  }
-                },
-              ),
-            ),
+            child: _buildSearchBar(),
           ),
           
           if (_debouncedSearchQuery.isNotEmpty && !_showHistory)
@@ -543,12 +574,10 @@ class _SearchScreenState extends State<SearchScreen>
                 labelStyle: const TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w700,
-                  letterSpacing: -0.5,
                 ),
                 unselectedLabelStyle: const TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w500,
-                  letterSpacing: -0.5,
                 ),
                 tabs: const [
                   Tab(text: "Users"),
@@ -616,7 +645,7 @@ class _SearchScreenState extends State<SearchScreen>
                     color: Colors.red,
                     alignment: Alignment.centerRight,
                     padding: const EdgeInsets.only(right: 20),
-                    child: const Icon(Icons.delete, color: Colors.white, size: 20),
+                    child: const Icon(PhosphorIconsBold.trash, color: Colors.white, size: 20),
                   ),
                   onDismissed: (direction) {
                     _removeFromSearchHistory(query);
@@ -631,14 +660,14 @@ class _SearchScreenState extends State<SearchScreen>
                         color: Colors.grey[100],
                         shape: BoxShape.circle,
                       ),
-                      child: const Icon(Icons.history, color: Colors.black54, size: 16),
+                      child: const Icon(PhosphorIconsBold.clockCounterClockwise, color: Colors.black54, size: 16),
                     ),
                     title: Text(
                       query,
                       style: const TextStyle(color: Colors.black87, fontSize: 14),
                     ),
                     trailing: IconButton(
-                      icon: const Icon(Icons.clear, color: Colors.black54, size: 16),
+                      icon: const Icon(PhosphorIconsBold.x, color: Colors.black54, size: 16),
                       onPressed: () {
                         _removeFromSearchHistory(query);
                       },
@@ -667,7 +696,7 @@ class _SearchScreenState extends State<SearchScreen>
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.search, size: 80, color: Colors.grey[300]),
+                  Icon(PhosphorIconsRegular.magnifyingGlass, size: 80, color: Colors.grey[300]),
                   const SizedBox(height: 20),
                   const Text(
                     "No recent searches",
@@ -724,7 +753,7 @@ class _SearchScreenState extends State<SearchScreen>
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.people, size: 80, color: Colors.grey[300]),
+            Icon(PhosphorIconsRegular.users, size: 80, color: Colors.grey[300]),
             const SizedBox(height: 20),
             Text(
               "No users found for '$_debouncedSearchQuery'",
@@ -785,13 +814,13 @@ class _SearchScreenState extends State<SearchScreen>
                             fadeOutDuration: Duration.zero,
                             placeholder: (context, url) => Container(color: Colors.grey[200]),
                             errorWidget: (context, url, error) => const Icon(
-                              Icons.person,
+                              PhosphorIconsFill.user,
                               color: Colors.grey,
                               size: 24,
                             ),
                           ),
                         )
-                      : const Icon(Icons.person, color: Colors.grey, size: 24),
+                      : const Icon(PhosphorIconsFill.user, color: Colors.grey, size: 24),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -820,7 +849,7 @@ class _SearchScreenState extends State<SearchScreen>
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.grid_on, size: 80, color: Colors.grey[300]),
+            Icon(PhosphorIconsRegular.gridFour, size: 80, color: Colors.grey[300]),
             const SizedBox(height: 20),
             Text(
               _debouncedSearchQuery.startsWith('#')
@@ -885,7 +914,7 @@ class _SearchScreenState extends State<SearchScreen>
                     errorWidget: (context, url, error) => Container(
                       color: Colors.grey[300],
                       child: const Center(
-                        child: Icon(Icons.broken_image_outlined, color: Colors.grey),
+                        child: Icon(PhosphorIconsRegular.image, color: Colors.grey),
                       ),
                     ),
                   )
@@ -893,7 +922,7 @@ class _SearchScreenState extends State<SearchScreen>
                   Container(
                     color: Colors.grey[300],
                     child: const Center(
-                      child: Icon(Icons.image_not_supported_outlined, color: Colors.grey),
+                      child: Icon(PhosphorIconsRegular.image, color: Colors.grey),
                     ),
                   ),
 
@@ -914,7 +943,7 @@ class _SearchScreenState extends State<SearchScreen>
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           const Icon(
-                            Icons.link,
+                            PhosphorIconsBold.link,
                             color: Colors.white,
                             size: 12,
                           ),
@@ -937,7 +966,7 @@ class _SearchScreenState extends State<SearchScreen>
                     top: 8,
                     left: 8,
                     child: const Icon(
-                      CupertinoIcons.square_fill_on_square_fill,
+                      PhosphorIconsFill.stackSimple,
                       color: Colors.white,
                       size: 18,
                       shadows: [
@@ -961,7 +990,7 @@ class _SearchScreenState extends State<SearchScreen>
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          const Icon(Icons.error_outline, size: 80, color: Colors.red),
+          const Icon(PhosphorIconsRegular.warningCircle, size: 80, color: Colors.red),
           const SizedBox(height: 20),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 40),

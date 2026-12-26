@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:get/get.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 import 'chat_screen.dart';
 import 'new_message_screen.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -15,6 +16,13 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../services/unread_service.dart';
 import 'guest_messages_screen.dart';
 import '../services/auth_service.dart';
+
+// Цвет поисковой строки (тот же, что на экране поиска)
+const Color _searchBarColor = Color(0xFFEFEFF2);
+
+// Сколько места снизу нужно оставить под плавающей навигацией
+// (высота панели + отступ от края). К этому добавляется отступ системной навигации.
+const double _bottomBarSpace = 88;
 
 class MessagesScreen extends StatefulWidget {
   final String currentUserId;
@@ -496,14 +504,6 @@ class _MessagesScreenState extends State<MessagesScreen> {
             trailing: null,
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.only(left: 80),
-          child: Divider(
-            height: 1,
-            thickness: 0.5,
-            color: Colors.grey[300],
-          ),
-        ),
       ],
     );
   }
@@ -849,6 +849,66 @@ class _MessagesScreenState extends State<MessagesScreen> {
     });
   }
 
+  // ============================================================
+  // 🔎 ПОИСКОВАЯ СТРОКА: светло-серая, сильно скруглённая, без обводки
+  // Обводка раньше появлялась из темы приложения (inputDecorationTheme),
+  // поэтому все состояния границы здесь отключены явно.
+  // Кнопка очистки теперь появляется сразу при вводе текста.
+  // ============================================================
+  Widget _buildSearchBar() {
+    return Container(
+      height: 44,
+      decoration: BoxDecoration(
+        color: _searchBarColor,
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: ValueListenableBuilder<TextEditingValue>(
+        valueListenable: _searchController,
+        builder: (context, value, _) {
+          return TextField(
+            controller: _searchController,
+            onChanged: _onSearchChanged,
+            textAlignVertical: TextAlignVertical.center,
+            cursorColor: Colors.black,
+            style: const TextStyle(color: Colors.black87, fontSize: 16),
+            decoration: InputDecoration(
+              hintText: 'Search',
+              hintStyle: const TextStyle(color: Colors.black45, fontSize: 16),
+              filled: false,
+              isDense: true,
+              prefixIcon: const Padding(
+                padding: EdgeInsets.only(left: 14, right: 8),
+                child: Icon(PhosphorIconsBold.magnifyingGlass, color: Colors.black45, size: 20),
+              ),
+              prefixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
+              suffixIcon: value.text.isNotEmpty
+                  ? GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        _searchController.clear();
+                        _onSearchChanged('');
+                      },
+                      child: const Padding(
+                        padding: EdgeInsets.only(left: 8, right: 14),
+                        child: Icon(PhosphorIconsFill.xCircle, color: Colors.black38, size: 18),
+                      ),
+                    )
+                  : null,
+              suffixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              disabledBorder: InputBorder.none,
+              errorBorder: InputBorder.none,
+              focusedErrorBorder: InputBorder.none,
+              contentPadding: const EdgeInsets.symmetric(vertical: 12),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     // 🔥 ПРОВЕРКА ГОСТЯ
@@ -856,6 +916,9 @@ class _MessagesScreenState extends State<MessagesScreen> {
     if (!authService.isLoggedIn) {
       return GuestMessagesScreen();
     }
+
+    // Место под плавающую навигацию, чтобы последний чат не прятался за ней
+    final double bottomSpace = _bottomBarSpace + MediaQuery.viewPaddingOf(context).bottom;
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -890,36 +953,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
           preferredSize: const Size.fromHeight(60),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Container(
-              height: 44,
-              decoration: BoxDecoration(
-                color: const Color(0xFFF2F2F7),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: TextField(
-                controller: _searchController,
-                onChanged: _onSearchChanged,
-                decoration: InputDecoration(
-                  hintText: 'Search',
-                  hintStyle: const TextStyle(color: Color(0xFF8E8E93)),
-                  border: InputBorder.none,
-                  prefixIcon: const Icon(CupertinoIcons.search, color: Color(0xFF8E8E93), size: 20),
-                  suffixIcon: _searchController.text.isNotEmpty
-                      ? IconButton(
-                          icon: const Icon(CupertinoIcons.clear, color: Color(0xFF8E8E93), size: 18),
-                          onPressed: () {
-                            _searchController.clear();
-                            _onSearchChanged('');
-                          },
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(),
-                        )
-                      : null,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                ),
-                style: const TextStyle(color: Colors.black, fontSize: 16),
-              ),
-            ),
+            child: _buildSearchBar(),
           ),
         ),
       ),
@@ -953,7 +987,8 @@ class _MessagesScreenState extends State<MessagesScreen> {
                   if (_controller.requests.isNotEmpty && _controller.debouncedSearchQuery.isEmpty)
                     _buildRequestsSection(),
                   ..._controller.filteredChats.map((chat) => _buildChatItem(chat)),
-                  const SizedBox(height: 20),
+                  // ⚡ Нижний отступ: последний чат больше не прячется за навигацией
+                  SizedBox(height: bottomSpace),
                 ],
               ),
             ),

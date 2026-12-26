@@ -1,6 +1,6 @@
-
 // lib/main.dart
- 
+
+import 'dart:io' show Platform;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
@@ -12,8 +12,12 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:visibility_detector/visibility_detector.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 import 'firebase_options.dart';
- 
+import 'package:cupertino_native_better/cupertino_native_better.dart'
+    show CNTabBar, CNTabBarItem, CNSymbol, CNTabBarRouteObserver;
+
 // Screens
 import 'screens/feed_screen.dart';
 import 'screens/profile_screen.dart';
@@ -30,7 +34,7 @@ import 'screens/new_message_screen.dart';
 import 'screens/no_internet_screen.dart';
 import 'screens/welcome_screen.dart';
 import 'screens/post_detail_screen.dart';
- 
+
 // Controllers
 import 'controllers/profile_controller.dart';
 import 'controllers/auth_controller.dart';
@@ -42,7 +46,7 @@ import 'controllers/deep_link_controller.dart';
 import 'controllers/post_controller.dart';
 import 'controllers/upload_controller.dart';
 import 'controllers/nav_bar_controller.dart';
- 
+
 // Services
 import 'services/follow_service.dart';
 import 'services/block_service.dart';
@@ -55,54 +59,59 @@ import 'services/media_service.dart';
 import 'services/push_notifications_service.dart';
 import 'services/auth_service.dart';
 import 'services/status_bar_service.dart';
- 
+
 // Bindings
 import 'bindings/messages_binding.dart';
 import 'bindings/new_message_binding.dart';
- 
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
- 
+
   StatusBarService().setDarkStatusBar();
- 
+
+  // ⚡ Проверка видимости постов каждые 100 мс (по умолчанию 500 мс):
+  // видео стартует заметно быстрее после остановки на посте
+  VisibilityDetectorController.instance.updateInterval =
+      const Duration(milliseconds: 100);
+
   await GoogleFonts.pendingFonts([GoogleFonts.pacifico()]);
- 
+
   PaintingBinding.instance.imageCache.maximumSize = 100;
   PaintingBinding.instance.imageCache.maximumSizeBytes = 150 << 20;
- 
+
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
- 
+
   await GetStorage.init();
- 
+
   await _initializeServices();
- 
+
   FlutterError.onError = (details) {
     FirebaseCrashlytics.instance.recordFlutterFatalError(details);
   };
- 
+
   ui.PlatformDispatcher.instance.onError = (error, stack) {
     FirebaseCrashlytics.instance.recordError(error, stack, fatal: true);
     return true;
   };
- 
+
   runApp(MyApp());
 }
- 
+
 Future<void> _initializeServices() async {
   Get.put(EventBus(), permanent: true);
- 
+
   await Get.putAsync(() async => BlockService(), permanent: true);
   await Get.putAsync(() async => CacheService(), permanent: true);
- 
+
   Get.put(ConnectivityController(), permanent: true);
   Get.put(DeepLinkController(), permanent: true);
- 
+
   await Get.putAsync(() async {
     final service = AppLinksService();
     await service.init();
     return service;
   }, permanent: true);
- 
+
   Get.put(FollowService(), permanent: true);
   Get.put(PostController(), permanent: true);
   Get.put(MediaService(), permanent: true);
@@ -111,17 +120,17 @@ Future<void> _initializeServices() async {
   Get.put(UnreadService(), permanent: true);
   Get.put(AuthService(), permanent: true);
   Get.put(NavBarController(), permanent: true);
- 
+
   await PushNotificationsService().init();
- 
+
   print('✅ All services initialized');
 }
- 
+
 class MyApp extends StatelessWidget {
   MyApp({super.key});
- 
+
   static final RouteObserver<PageRoute> routeObserver = RouteObserver<PageRoute>();
- 
+
   @override
   Widget build(BuildContext context) {
     // iOS: null = настоящий системный SF (с правильным трекингом)
@@ -132,7 +141,7 @@ class MyApp extends StatelessWidget {
     } else if (defaultTargetPlatform == TargetPlatform.android) {
       fontFamily = 'Inter';
     }
- 
+
     return GetMaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'Foviox',
@@ -142,7 +151,12 @@ class MyApp extends StatelessWidget {
         name: '/not-found',
         page: () => const Scaffold(body: Center(child: Text('404'))),
       ),
-      navigatorObservers: [routeObserver],
+      // CNTabBarRouteObserver: обязателен для нативной панели iOS 26
+      // (прячет её под шторками и диалогами)
+      navigatorObservers: [
+        routeObserver,
+        if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) CNTabBarRouteObserver(),
+      ],
       builder: (context, child) {
         return MediaQuery(
           data: MediaQuery.of(context).copyWith(
@@ -230,7 +244,7 @@ class MyApp extends StatelessWidget {
       ],
     );
   }
- 
+
   ThemeData _buildLightTheme(String? fontFamily) {
     return ThemeData(
       fontFamily: fontFamily,
@@ -312,7 +326,7 @@ class MyApp extends StatelessWidget {
       ),
     );
   }
- 
+
   ThemeData _buildDarkTheme(String? fontFamily) {
     return ThemeData(
       fontFamily: fontFamily,
@@ -394,21 +408,21 @@ class MyApp extends StatelessWidget {
       ),
     );
   }
- 
+
   Widget _buildErrorScreen(String message) {
     return const SizedBox.shrink();
   }
 }
- 
+
 class _NoGlowScrollBehavior extends ScrollBehavior {
   @override
   Widget buildOverscrollIndicator(BuildContext context, Widget child, ScrollableDetails details) => child;
 }
- 
+
 class _ConnectivityWrapper extends StatelessWidget {
   final Widget child;
   const _ConnectivityWrapper({required this.child});
- 
+
   @override
   Widget build(BuildContext context) {
     return GetBuilder<ConnectivityController>(
@@ -416,20 +430,20 @@ class _ConnectivityWrapper extends StatelessWidget {
     );
   }
 }
- 
+
 class AuthWrapper extends StatelessWidget {
   const AuthWrapper({super.key});
- 
+
   @override
   Widget build(BuildContext context) {
     if (!Get.isRegistered<AuthController>()) Get.put(AuthController(), permanent: true);
     if (!Get.isRegistered<ProfileController>()) Get.put(ProfileController(), permanent: true);
     if (!Get.isRegistered<PostController>()) Get.put(PostController(), permanent: true);
     if (!Get.isRegistered<AuthService>()) Get.put(AuthService(), permanent: true);
- 
+
     return Obx(() {
       final authController = Get.find<AuthController>();
- 
+
       if (authController.isLoading.value && authController.firebaseUser.value == null) {
         return const Scaffold(
           backgroundColor: Colors.white,
@@ -438,19 +452,19 @@ class AuthWrapper extends StatelessWidget {
           ),
         );
       }
- 
+
       return const MainApp();
     });
   }
 }
- 
+
 class MainApp extends StatefulWidget {
   const MainApp({super.key});
- 
+
   @override
   State<MainApp> createState() => _MainAppState();
 }
- 
+
 class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   int _selectedIndex = 0;
   late final AuthController _authController;
@@ -460,10 +474,10 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
   late final List<Widget> _screens;
   bool _isRefreshingFeed = false;
   bool _isRefreshingProfile = false;
- 
+
   late AnimationController _scaleController;
   late Animation<double> _scaleAnimation;
- 
+
   // ------------------------------------------------------------
   // Размеры панели (меняйте тут, если нужно ещё меньше/больше)
   // ------------------------------------------------------------
@@ -472,26 +486,41 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
   static const double _pillWidth = 50;     // было 56
   static const double _pillHeight = 42;    // было 50
   static const double _plusCircle = 40;    // было 44
- 
+
   // Тёмная тема только на вкладке «Лента»
   bool get _isDarkTab => _selectedIndex == 0;
   Color get _backgroundColor => _isDarkTab ? Colors.black : Colors.white;
- 
+
+  // iOS 26+ → нативное стекло Apple (CNTabBar), всё остальное → своя панель
+  late final bool _useNativeGlass = _detectNativeGlass();
+
+  static bool _detectNativeGlass() {
+    if (kIsWeb || !Platform.isIOS) return false;
+    // На iOS строка выглядит так: "Version 26.0 (Build 23A...)"
+    final match =
+        RegExp(r'Version (\d+)').firstMatch(Platform.operatingSystemVersion);
+    final major = int.tryParse(match?.group(1) ?? '') ?? 0;
+    return major >= 26;
+  }
+
+  // Если нативная панель стоит слишком высоко или низко, подкрутите это значение
+  static const double _nativeBarExtraBottom = 0;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
- 
+
     _authController = Get.find<AuthController>();
     _profileController = Get.find<ProfileController>();
     _unreadService = Get.find<UnreadService>();
- 
+
     try {
       _messagesController = Get.find<MessagesController>();
     } catch (e) {
       _messagesController = Get.put(MessagesController(), permanent: true);
     }
- 
+
     _screens = [
       const FeedScreen(),
       const SearchScreen(),
@@ -499,9 +528,9 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
       MessagesScreen(currentUserId: _authController.firebaseUser.value?.uid ?? ''),
       const ProfileScreen(),
     ];
- 
+
     _loadProfileData();
- 
+
     ever(_authController.firebaseUser, (User? user) {
       if (user != null && mounted) {
         _profileController.loadUserData(user.uid);
@@ -509,30 +538,30 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
         _messagesController.initializeMessages(user.uid);
       }
     });
- 
+
     _scaleController = AnimationController(
       duration: const Duration(milliseconds: 600),
       vsync: this,
     );
- 
+
     _scaleAnimation = TweenSequence<double>([
       TweenSequenceItem(tween: Tween<double>(begin: 1.0, end: 1.3), weight: 40),
       TweenSequenceItem(tween: Tween<double>(begin: 1.3, end: 0.95), weight: 30),
       TweenSequenceItem(tween: Tween<double>(begin: 0.95, end: 1.0), weight: 30),
     ]).animate(CurvedAnimation(parent: _scaleController, curve: Curves.easeInOut));
   }
- 
+
   void _updateMessagesScreen(String userId) {
     setState(() => _screens[3] = MessagesScreen(currentUserId: userId));
   }
- 
+
   Future<void> _loadProfileData() async {
     final userId = _authController.firebaseUser.value?.uid;
     if (userId != null && userId.isNotEmpty) {
       await _profileController.loadUserData(userId);
     }
   }
- 
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!mounted) return;
@@ -543,17 +572,17 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
       }
     }
   }
- 
+
   @override
   void dispose() {
     _scaleController.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
- 
+
   void _onItemTapped(int index) {
     Get.find<NavBarController>().reset();
- 
+
     if (index == 2) {
       final authService = AuthService.instance;
       if (!authService.isLoggedIn) {
@@ -569,36 +598,36 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
       );
       return;
     }
- 
+
     if (index == 0 && _selectedIndex == 0) {
       _refreshFeed();
       return;
     }
- 
+
     if (index == 4 && _selectedIndex == 4) {
       _refreshProfile();
       return;
     }
- 
+
     _scaleController.forward(from: 0.0);
     setState(() {
       _selectedIndex = index;
     });
   }
- 
+
   Future<void> _refreshFeed() async {
     setState(() => _isRefreshingFeed = true);
     _screens[0] = FeedScreen(key: ValueKey('feed_screen_${DateTime.now().millisecondsSinceEpoch}'));
     await Future.delayed(const Duration(milliseconds: 800));
     if (mounted) setState(() => _isRefreshingFeed = false);
   }
- 
+
   Future<void> _refreshProfile() async {
     if (_isRefreshingProfile) return;
     setState(() => _isRefreshingProfile = true);
- 
+
     _screens[4] = const ProfileScreen();
- 
+
     final userId = _authController.firebaseUser.value?.uid;
     if (userId != null && userId.isNotEmpty) {
       await Future.wait([
@@ -606,17 +635,17 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
         _profileController.refreshPosts(userId),
       ]);
     }
- 
+
     await Future.delayed(const Duration(milliseconds: 600));
     if (mounted) setState(() => _isRefreshingProfile = false);
   }
- 
+
   bool _onGlobalScroll(ScrollNotification notification) {
     if (notification.metrics.axis == Axis.horizontal) return false;
     Get.find<NavBarController>().handleScroll(notification);
     return false;
   }
- 
+
   @override
   Widget build(BuildContext context) {
     // Статус-бар и системная навигация подстраиваются под вкладку
@@ -628,7 +657,7 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
       systemNavigationBarColor: Colors.transparent,
       systemNavigationBarContrastEnforced: false,
     );
- 
+
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: overlay,
       child: Scaffold(
@@ -641,49 +670,116 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
               onNotification: _onGlobalScroll,
               child: IndexedStack(index: _selectedIndex, children: _screens),
             ),
- 
-            // Мягкий блюр у нижнего края только на тёмной ленте
+
+            // Плавное прогрессивное размытие у нижнего края (только на тёмной ленте).
+            // Высота: нижняя половина панели + отступ системной навигации
             if (_isDarkTab)
               Positioned(
                 bottom: 0,
                 left: 0,
                 right: 0,
-                child: IgnorePointer(
-                  child: ClipRect(
-                    child: BackdropFilter(
-                      filter: ui.ImageFilter.blur(sigmaX: 15, sigmaY: 15),
-                      child: Container(
-                        height: 40,
-                        color: Colors.transparent,
-                      ),
-                    ),
-                  ),
+                child: _ProgressiveBottomBlur(
+                  height: 8 + _barHeight / 2 + MediaQuery.viewPaddingOf(context).bottom,
                 ),
               ),
           ],
         ),
-        bottomNavigationBar: _buildGlassBar(context),
+        bottomNavigationBar: _buildBottomBar(context),
       ),
     );
   }
- 
+
   // ============================================================
-  // 🎨 СТЕКЛЯННАЯ ПАНЕЛЬ (одна на все платформы, 5 иконок)
+  // 🔥 ГИБРИДНАЯ НИЖНЯЯ ПАНЕЛЬ
+  // iOS 26+  → настоящее стекло Apple (нативный CNTabBar), 5 иконок
+  // остальное → своя стеклянная панель (Android, iOS < 26), 5 иконок
   // ============================================================
-  Widget _buildGlassBar(BuildContext context) {
+  Widget _buildBottomBar(BuildContext context) {
+    if (_useNativeGlass) return _buildNativeGlassBar(context);
+    return _buildCustomGlassBar(context);
+  }
+
+  // ============================================================
+  // 🍎 НАТИВНОЕ СТЕКЛО iOS 26 (5 иконок в одной панели)
+  // «+» в середине это пункт-действие (onPressed): он открывает экран загрузки
+  // и никогда не становится выбранным.
+  // Цвета невыбранных иконок задаёт сама система (Apple это не даёт менять).
+  // Цвет выбранной и светлое/тёмное стекло переключаются по вкладке.
+  // ============================================================
+  Widget _buildNativeGlassBar(BuildContext context) {
+    final bool isDark = _isDarkTab;
+
+    final Widget bar = CNTabBar(
+      items: [
+        const CNTabBarItem(
+          icon: CNSymbol('house.fill'),
+          semanticLabel: 'Home',
+        ),
+        const CNTabBarItem(
+          icon: CNSymbol('magnifyingglass'),
+          semanticLabel: 'Search',
+        ),
+        CNTabBarItem(
+          icon: const CNSymbol('plus'),
+          semanticLabel: 'Create',
+          onPressed: () => _onItemTapped(2),
+        ),
+        const CNTabBarItem(
+          icon: CNSymbol('bubble.left.fill'),
+          semanticLabel: 'Messages',
+        ),
+        const CNTabBarItem(
+          icon: CNSymbol('person.fill'),
+          semanticLabel: 'Profile',
+        ),
+      ],
+      currentIndex: _selectedIndex, // 0, 1, 3 или 4 (индекс «+» никогда не выбирается)
+      onTap: _onItemTapped,
+      iconSize: _iconSize,
+      tint: isDark ? Colors.white : Colors.black,
+    );
+
+    // Светлое или тёмное стекло под текущую вкладку
+    final Widget themedBar = CupertinoTheme(
+      data: CupertinoTheme.of(context).copyWith(
+        brightness: isDark ? Brightness.dark : Brightness.light,
+      ),
+      child: bar,
+    );
+
+    // Панель чуть уменьшается при скролле ленты вниз
+    return Obx(() {
+      final v = Get.find<NavBarController>().visibility.value;
+      return AnimatedScale(
+        scale: 0.85 + (0.15 * v),
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOutCubic,
+        alignment: Alignment.bottomCenter,
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: _nativeBarExtraBottom),
+          child: themedBar,
+        ),
+      );
+    });
+  }
+
+  // ============================================================
+  // 🎨 САМОПИСНАЯ СТЕКЛЯННАЯ ПАНЕЛЬ (Android и iOS < 26), 5 иконок
+  // ============================================================
+  Widget _buildCustomGlassBar(BuildContext context) {
     final bool isDark = _isDarkTab;
     final double barWidth = MediaQuery.of(context).size.width - 48;
     final double itemWidth = barWidth / 5;
     final double pillLeft = itemWidth * _selectedIndex + (itemWidth - _pillWidth) / 2;
- 
+
     // Отступ снизу: системная навигация (кнопки/жесты Samsung, home indicator iOS)
     final double bottomInset = MediaQuery.viewPaddingOf(context).bottom;
- 
+
     return Obx(() {
       final navController = Get.find<NavBarController>();
       final v = navController.visibility.value;
       final double scale = 0.85 + (0.15 * v);
- 
+
       return AnimatedScale(
         scale: scale,
         duration: const Duration(milliseconds: 250),
@@ -704,15 +800,26 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
                     duration: const Duration(milliseconds: 250),
                     height: _barHeight,
                     decoration: BoxDecoration(
-                      color: isDark
-                          ? Colors.black.withOpacity(0.45)
-                          : Colors.white.withOpacity(0.60),
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: isDark
+                            ? [
+                                Colors.black.withOpacity(0.78),
+                                Colors.black.withOpacity(0.68),
+                              ]
+                            : [
+                                Colors.white.withOpacity(0.94),
+                                Colors.white.withOpacity(0.88),
+                              ],
+                      ),
                       borderRadius: BorderRadius.circular(30),
+                      // светлая кромка, как у стекла
                       border: Border.all(
                         color: isDark
-                            ? Colors.white.withOpacity(0.12)
-                            : Colors.black.withOpacity(0.06),
-                        width: 0.5,
+                            ? Colors.white.withOpacity(0.16)
+                            : Colors.black.withOpacity(0.07),
+                        width: 0.8,
                       ),
                       boxShadow: [
                         BoxShadow(
@@ -727,7 +834,7 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
                   ),
                 ),
               ),
- 
+
               // Бегунок под активной иконкой
               AnimatedPositioned(
                 duration: const Duration(milliseconds: 500),
@@ -747,8 +854,8 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(animatedHeight / 2),
                           color: isDark
-                              ? Colors.white.withOpacity(0.14)
-                              : Colors.black.withOpacity(0.07),
+                              ? Colors.white.withOpacity(0.20)
+                              : Colors.black.withOpacity(0.09),
                           border: Border.all(
                             color: isDark
                                 ? Colors.white.withOpacity(0.12)
@@ -761,7 +868,7 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
                   ),
                 ),
               ),
- 
+
               // Иконки: каждая в Expanded, чтобы бегунок точно попадал под них
               SizedBox(
                 height: _barHeight,
@@ -772,11 +879,10 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
                         index: 0,
                         currentIndex: _selectedIndex,
                         onTap: _onItemTapped,
-                        icon: Icons.home_outlined,
-                        activeIcon: Icons.home,
+                        icon: _NavIcons.homeOutline,
+                        activeIcon: _NavIcons.homeFill,
                         isDark: isDark,
                         isRefreshing: _isRefreshingFeed,
-                        isCustomHome: true,
                         iconSize: _iconSize,
                       ),
                     ),
@@ -785,8 +891,8 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
                         index: 1,
                         currentIndex: _selectedIndex,
                         onTap: _onItemTapped,
-                        icon: CupertinoIcons.search,
-                        activeIcon: CupertinoIcons.search,
+                        icon: _NavIcons.searchOutline,
+                        activeIcon: _NavIcons.searchFill,
                         isDark: isDark,
                         iconSize: _iconSize,
                       ),
@@ -795,7 +901,7 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
                       child: _CenterButton(
                         index: 2,
                         onTap: _onItemTapped,
-                        icon: CupertinoIcons.add,
+                        icon: _NavIcons.plus,
                         isDark: isDark,
                         circleSize: _plusCircle,
                         iconSize: _iconSize,
@@ -806,8 +912,8 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
                         index: 3,
                         currentIndex: _selectedIndex,
                         onTap: _onItemTapped,
-                        icon: CupertinoIcons.chat_bubble_2,
-                        activeIcon: CupertinoIcons.chat_bubble_2_fill,
+                        icon: _NavIcons.chatOutline,
+                        activeIcon: _NavIcons.chatFill,
                         isDark: isDark,
                         iconSize: _iconSize,
                       ),
@@ -817,8 +923,8 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
                         index: 4,
                         currentIndex: _selectedIndex,
                         onTap: _onItemTapped,
-                        icon: CupertinoIcons.person,
-                        activeIcon: CupertinoIcons.person_fill,
+                        icon: _NavIcons.userOutline,
+                        activeIcon: _NavIcons.userFill,
                         isDark: isDark,
                         isRefreshing: _isRefreshingProfile,
                         iconSize: _iconSize,
@@ -834,10 +940,35 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
     });
   }
 }
- 
-// Серый для неактивных иконок
-const Color _inactiveIconColor = Color(0xFF8E8E93);
- 
+
+// ============================================================
+// 🎨 ИКОНКИ НИЖНЕЙ ПАНЕЛИ (Phosphor), только самописная панель
+// Контур у обычной иконки, заливка у активной.
+// true  = контур Bold (плотнее), false = Regular (тоньше)
+// ============================================================
+const bool _boldOutline = true;
+
+class _NavIcons {
+  static const IconData homeOutline =
+      _boldOutline ? PhosphorIconsBold.house : PhosphorIconsRegular.house;
+  static const IconData homeFill = PhosphorIconsFill.house;
+
+  static const IconData searchOutline =
+      _boldOutline ? PhosphorIconsBold.magnifyingGlass : PhosphorIconsRegular.magnifyingGlass;
+  static const IconData searchFill = PhosphorIconsFill.magnifyingGlass;
+
+  static const IconData plus =
+      _boldOutline ? PhosphorIconsBold.plus : PhosphorIconsRegular.plus;
+
+  static const IconData chatOutline =
+      _boldOutline ? PhosphorIconsBold.chatCircle : PhosphorIconsRegular.chatCircle;
+  static const IconData chatFill = PhosphorIconsFill.chatCircle;
+
+  static const IconData userOutline =
+      _boldOutline ? PhosphorIconsBold.user : PhosphorIconsRegular.user;
+  static const IconData userFill = PhosphorIconsFill.user;
+}
+
 class _NavItem extends StatelessWidget {
   final int index;
   final int currentIndex;
@@ -848,7 +979,7 @@ class _NavItem extends StatelessWidget {
   final bool isRefreshing;
   final bool isCustomHome;
   final double iconSize;
- 
+
   const _NavItem({
     super.key,
     required this.index,
@@ -861,15 +992,17 @@ class _NavItem extends StatelessWidget {
     this.isCustomHome = false,
     this.iconSize = 24,
   });
- 
+
   @override
   Widget build(BuildContext context) {
     final bool isActive = index == currentIndex;
- 
+
     // Активная: чёрная на светлых экранах, белая на тёмной ленте
     final Color activeColor = isDark ? Colors.white : Colors.black;
-    final Color iconColor = isActive ? activeColor : _inactiveIconColor;
- 
+    // Все иконки одного цвета: чёрные на светлых экранах, белые на ленте.
+    // Активную выделяет «таблетка» под ней.
+    final Color iconColor = activeColor;
+
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => onTap(index),
@@ -881,21 +1014,20 @@ class _NavItem extends StatelessWidget {
               )
             : isCustomHome && index == 0
                 ? HomeIcon(
-                    isActive: isActive,
+                    isActive: isActive, // контур, а у активной заливка
                     color: iconColor,
                     size: iconSize,
                   )
                 : Icon(
                     isActive ? activeIcon : icon,
                     size: iconSize,
-                    weight: 900.0,
                     color: iconColor,
                   ),
       ),
     );
   }
 }
- 
+
 class _CenterButton extends StatelessWidget {
   final int index;
   final void Function(int) onTap;
@@ -903,7 +1035,7 @@ class _CenterButton extends StatelessWidget {
   final bool isDark;
   final double circleSize;
   final double iconSize;
- 
+
   const _CenterButton({
     super.key,
     required this.index,
@@ -913,7 +1045,7 @@ class _CenterButton extends StatelessWidget {
     this.circleSize = 40,
     this.iconSize = 24,
   });
- 
+
   @override
   Widget build(BuildContext context) {
     // «+» открывает экран загрузки и сам никогда не «выбран»
@@ -932,27 +1064,26 @@ class _CenterButton extends StatelessWidget {
           child: Icon(
             icon,
             size: iconSize,
-            weight: 900.0,
-            color: isDark ? Colors.white : Colors.black,
+              color: isDark ? Colors.white : Colors.black,
           ),
         ),
       ),
     );
   }
 }
- 
+
 class HomeIcon extends StatelessWidget {
   final bool isActive;
   final Color color;
   final double size;
- 
+
   const HomeIcon({
     super.key,
     required this.isActive,
     required this.color,
     this.size = 24,
   });
- 
+
   @override
   Widget build(BuildContext context) {
     return CustomPaint(
@@ -961,13 +1092,13 @@ class HomeIcon extends StatelessWidget {
     );
   }
 }
- 
+
 class _HomePainter extends CustomPainter {
   final bool isActive;
   final Color color;
- 
+
   _HomePainter({required this.isActive, required this.color});
- 
+
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
@@ -976,11 +1107,11 @@ class _HomePainter extends CustomPainter {
       ..style = isActive ? PaintingStyle.fill : PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
- 
+
     final path = Path();
     final w = size.width;
     final h = size.height;
- 
+
     path.moveTo(w * 0.1, h * 0.4);
     path.quadraticBezierTo(w * 0.1, h * 0.35, w * 0.15, h * 0.35);
     path.lineTo(w * 0.4, h * 0.12);
@@ -995,7 +1126,7 @@ class _HomePainter extends CustomPainter {
     path.lineTo(w * 0.15, h * 0.4);
     path.lineTo(w * 0.1, h * 0.4);
     path.close();
- 
+
     if (isActive) {
       final doorPath = Path();
       doorPath.moveTo(w * 0.38, h * 0.88);
@@ -1003,19 +1134,19 @@ class _HomePainter extends CustomPainter {
       doorPath.lineTo(w * 0.62, h * 0.7);
       doorPath.lineTo(w * 0.62, h * 0.88);
       doorPath.close();
- 
+
       final combinedPath = Path.combine(PathOperation.difference, path, doorPath);
       canvas.drawPath(combinedPath, paint);
     } else {
       canvas.drawPath(path, paint);
- 
+
       final doorPaint = Paint()
         ..color = color
         ..strokeWidth = 2.0
         ..style = PaintingStyle.stroke
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round;
- 
+
       final doorPath = Path();
       doorPath.moveTo(w * 0.38, h * 0.7);
       doorPath.lineTo(w * 0.38, h * 0.88);
@@ -1023,12 +1154,83 @@ class _HomePainter extends CustomPainter {
       doorPath.lineTo(w * 0.62, h * 0.88);
       doorPath.moveTo(w * 0.38, h * 0.7);
       doorPath.lineTo(w * 0.62, h * 0.7);
- 
+
       canvas.drawPath(doorPath, doorPaint);
     }
   }
- 
+
   @override
   bool shouldRepaint(covariant _HomePainter oldDelegate) =>
       oldDelegate.isActive != isActive || oldDelegate.color != color;
+}
+
+
+// ============================================================
+// 🌫️ ПЛАВНОЕ РАЗМЫТИЕ СНИЗУ (прогрессивный блюр)
+// Несколько узких полос: у верхней сигма почти 0, у нижней — maxSigma.
+// Сверху ложится мягкий тёмный градиент, он скрывает «ступеньки».
+// Если на слабых телефонах лента начнёт терять кадры, уменьшите steps до 5
+// или maxSigma до 6.
+// ============================================================
+class _ProgressiveBottomBlur extends StatelessWidget {
+  final double height;
+  final double maxSigma;
+  final int steps;
+  final double darkness; // насколько темнеет самый низ (0..1)
+
+  const _ProgressiveBottomBlur({
+    required this.height,
+    this.maxSigma = 8,
+    this.steps = 6,
+    this.darkness = 0.25,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final double bandHeight = height / steps;
+
+    return IgnorePointer(
+      child: SizedBox(
+        height: height,
+        child: Stack(
+          children: [
+            // Полосы размытия: сверху слабое, снизу сильное
+            for (int i = 0; i < steps; i++)
+              Positioned(
+                top: i * bandHeight,
+                left: 0,
+                right: 0,
+                // +1 px перекрытия, чтобы между полосами не было швов
+                height: bandHeight + (i < steps - 1 ? 1 : 0),
+                child: ClipRect(
+                  child: BackdropFilter(
+                    filter: ui.ImageFilter.blur(
+                      sigmaX: maxSigma * (i + 1) / steps,
+                      sigmaY: maxSigma * (i + 1) / steps,
+                    ),
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+              ),
+
+            // Мягкое затемнение, нарастающее к низу
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.black.withOpacity(0.0),
+                      Colors.black.withOpacity(darkness),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

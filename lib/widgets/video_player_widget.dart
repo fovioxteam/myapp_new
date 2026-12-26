@@ -5,7 +5,6 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 import 'package:flutter_spinkit/flutter_spinkit.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
@@ -16,7 +15,19 @@ class VideoPlayerWidget extends StatefulWidget {
   final bool showControls;
   final bool isVisible;
   final String? thumbnailUrl;
+
+  /// Для старых постов: cover = Full, contain = Auto
   final BoxFit fit;
+
+  /// Размер, который выбрал автор: 0.0 = Auto (видео вписано целиком),
+  /// 1.0 = Full (видео на весь экран), между ними пропорциональные шаги.
+  /// Если не задан, берётся из [fit].
+  final double? sizeLevel;
+
+  /// Положение кадра, которое выбрал автор, от -1 до 1.
+  /// 0 = по центру, ±1 = до края видео. Работает только когда видео крупнее экрана.
+  final double panX;
+  final double panY;
 
   const VideoPlayerWidget({
     super.key,
@@ -25,6 +36,9 @@ class VideoPlayerWidget extends StatefulWidget {
     this.isVisible = true,
     this.thumbnailUrl,
     this.fit = BoxFit.cover,
+    this.sizeLevel,
+    this.panX = 0.0,
+    this.panY = 0.0,
   });
 
   @override
@@ -39,40 +53,52 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
   bool _isPausedByUser = false;
 
   // ============================================================
-  // 🔥 PINCH-ФОРМАТ (Auto ↔ Full), как в превью и в YouTube
-  // Начальный формат задаёт автор поста (widget.fit).
-  // Зритель двумя пальцами может плавно переключить его:
-  //   множитель 1.0      = Auto (видео целиком, по краям поля)
-  //   множитель _maxZoom = Full (видео заполняет экран)
-  // Дальше этих пределов увеличить или уменьшить нельзя.
-  // После отпускания видео «примагничивается» к ближайшему формату.
-  // При переходе к другому посту формат снова берётся у автора.
+  // 🔥 ЩИПОК ЗРИТЕЛЯ (как в Instagram / TikTok)
+  // Базовое положение видео задаёт автор (sizeLevel + pan).
+  // Зритель может приблизить видео двумя пальцами и посмотреть детали,
+  // а как только пальцы отпущены, видео плавно возвращается
+  // в исходное положение автора. Ничего не «защёлкивается».
   // ============================================================
-  late bool _fitCover = widget.fit == BoxFit.cover;
-  double _zoom = 1.0;          // множитель во время жеста/анимации
-  double _maxZoom = 1.0;       // множитель формата Full (считается по размеру экрана)
-  double _zoomAtStart = 1.0;
-  bool _isPinching = false;
-  late final AnimationController _zoomCtrl;
-  Tween<double> _zoomTween = Tween<double>(begin: 1.0, end: 1.0);
+  static const double _maxPinchZoom = 4.0;
 
-  /// Множитель, который нужно рисовать прямо сейчас
-  double get _effectiveZoom {
-    if (_isPinching || _zoomCtrl.isAnimating) return _zoom;
-    return _fitCover ? _maxZoom : 1.0;
+  double _pinchZoom = 1.0;
+  Offset _pinchOffset = Offset.zero;
+  bool _isPinching = false;
+
+  double _pinchStartZoom = 1.0;
+  Offset _pinchStartOffset = Offset.zero;
+  Offset _pinchStartFocal = Offset.zero;
+
+  double _viewW = 0;
+  double _viewH = 0;
+
+  late final AnimationController _backCtrl;
+  Tween<double> _zoomTween = Tween<double>(begin: 1.0, end: 1.0);
+  Tween<Offset> _offsetTween = Tween<Offset>(begin: Offset.zero, end: Offset.zero);
+
+  /// Уровень размера автора: 0 = Auto, 1 = Full
+  double get _baseLevel =>
+      (widget.sizeLevel ?? (widget.fit == BoxFit.cover ? 1.0 : 0.0)).clamp(0.0, 1.0).toDouble();
+
+  Matrix4 _matrix(Offset offset, double scale) {
+    return Matrix4.translationValues(offset.dx, offset.dy, 0.0)
+        .multiplied(Matrix4.diagonal3Values(scale, scale, 1.0));
   }
 
   @override
   void initState() {
     super.initState();
 
-    _zoomCtrl = AnimationController(
+    _backCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 220),
+      duration: const Duration(milliseconds: 260),
     )..addListener(() {
-        if (_isPinching || !mounted) return;
-        final t = Curves.easeOutCubic.transform(_zoomCtrl.value);
-        setState(() => _zoom = _zoomTween.transform(t));
+        if (!mounted || _isPinching) return;
+        final t = Curves.easeOutCubic.transform(_backCtrl.value);
+        setState(() {
+          _pinchZoom = _zoomTween.transform(t);
+          _pinchOffset = _offsetTween.transform(t) ?? Offset.zero;
+        });
       });
 
     _initVideo();
@@ -82,12 +108,16 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
   void didUpdateWidget(VideoPlayerWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
 
-    // Другой пост или автор сменил формат: возвращаемся к формату автора
-    if (oldWidget.videoUrl != widget.videoUrl || oldWidget.fit != widget.fit) {
-      _zoomCtrl.stop();
+    // Другой пост или автор поменял размер: сбрасываем зум зрителя
+    if (oldWidget.videoUrl != widget.videoUrl ||
+        oldWidget.fit != widget.fit ||
+        oldWidget.sizeLevel != widget.sizeLevel ||
+        oldWidget.panX != widget.panX ||
+        oldWidget.panY != widget.panY) {
+      _backCtrl.stop();
       _isPinching = false;
-      _zoom = 1.0;
-      _fitCover = widget.fit == BoxFit.cover;
+      _pinchZoom = 1.0;
+      _pinchOffset = Offset.zero;
     }
 
     if (oldWidget.videoUrl != widget.videoUrl) {
@@ -223,33 +253,35 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
   }
 
   // ============================================================
-  // 🔥 Жесты щипка (двумя пальцами)
+  // 🔥 Жесты щипка (двумя пальцами): временный зум с возвратом
   // ============================================================
-  void _animateZoomTo(double target) {
-    _zoomTween = Tween<double>(begin: _zoom, end: target);
-    _zoomCtrl.forward(from: 0);
-  }
-
   void _onPinchStart(ScaleStartDetails details) {
     if (!_isInitialized) return;
-    // Сначала запоминаем, где видео сейчас, и только потом останавливаем анимацию
-    _zoom = _effectiveZoom;
-    _zoomCtrl.stop();
-    _zoomAtStart = _zoom;
+    _backCtrl.stop();
     _isPinching = true;
+    // Если зум ещё возвращался, продолжаем с текущего положения, без рывка
+    _pinchStartZoom = _pinchZoom;
+    _pinchStartOffset = _pinchOffset;
+    _pinchStartFocal = details.localFocalPoint;
   }
 
   void _onPinchUpdate(ScaleUpdateDetails details) {
     // Один палец не трогаем
-    if (!_isPinching || details.pointerCount < 2) return;
+    if (!_isPinching || details.pointerCount < 2 || _viewW == 0) return;
 
-    final double maxZoom = math.max(1.0, _maxZoom);
-    final double next =
-        (_zoomAtStart * details.scale).clamp(1.0, maxZoom).toDouble();
+    final Offset center = Offset(_viewW / 2, _viewH / 2);
+    final double z =
+        (_pinchStartZoom * details.scale).clamp(1.0, _maxPinchZoom).toDouble();
 
-    if (next != _zoom) {
-      setState(() => _zoom = next);
-    }
+    // Точка видео под пальцами в начале жеста должна остаться под пальцами
+    final Offset f0 = _pinchStartFocal - center;
+    final Offset p = (f0 - _pinchStartOffset) / _pinchStartZoom;
+    final Offset f1 = details.localFocalPoint - center;
+
+    setState(() {
+      _pinchZoom = z;
+      _pinchOffset = f1 - p * z;
+    });
   }
 
   void _onPinchEnd(ScaleEndDetails details) {
@@ -258,22 +290,16 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
     if (!_isPinching) return;
     _isPinching = false;
 
-    final double span = _maxZoom - 1.0;
-    final double progress = span <= 0.001 ? 0.0 : (_zoom - 1.0) / span;
-    final bool toCover = progress >= 0.5;
-
-    if (toCover != _fitCover) {
-      HapticFeedback.selectionClick();
-    }
-
-    _animateZoomTo(toCover ? _maxZoom : 1.0);
-    setState(() => _fitCover = toCover);
+    // Возвращаем видео в исходное положение
+    _zoomTween = Tween<double>(begin: _pinchZoom, end: 1.0);
+    _offsetTween = Tween<Offset>(begin: _pinchOffset, end: Offset.zero);
+    _backCtrl.forward(from: 0);
   }
 
   @override
   void dispose() {
     print('🗑️ [VIDEO] Disposing widget state');
-    _zoomCtrl.dispose();
+    _backCtrl.dispose();
     _disposeAndReset();
     super.dispose();
   }
@@ -311,7 +337,7 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
             if (widget.thumbnailUrl != null && !_isInitialized)
               CachedNetworkImage(
                 imageUrl: widget.thumbnailUrl!,
-                fit: _fitCover ? BoxFit.cover : BoxFit.contain,
+                fit: _baseLevel > 0.5 ? BoxFit.cover : BoxFit.contain,
                 fadeInDuration: Duration.zero,
                 fadeOutDuration: Duration.zero,
                 errorWidget: (_, __, ___) => const SizedBox.shrink(),
@@ -341,51 +367,68 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
                         height = videoSize.width;
                       }
 
-                      // Во сколько раз нужно увеличить вписанное видео (Auto),
-                      // чтобы оно заполнило экран (Full)
+                      final double cw = constraints.maxWidth;
+                      final double ch = constraints.maxHeight;
+
+                      // Размер видео в формате Auto и во сколько раз его нужно
+                      // увеличить, чтобы оно заполнило экран (Full)
+                      double dispW = cw;
+                      double dispH = ch;
+                      double maxZoom = 1.0;
                       if (width > 0 && height > 0) {
-                        final double sContain = math.min(
-                          constraints.maxWidth / width,
-                          constraints.maxHeight / height,
-                        );
-                        final double sCover = math.max(
-                          constraints.maxWidth / width,
-                          constraints.maxHeight / height,
-                        );
-                        _maxZoom =
-                            sContain > 0 ? math.max(1.0, sCover / sContain) : 1.0;
-                      } else {
-                        _maxZoom = 1.0;
+                        final double sContain = math.min(cw / width, ch / height);
+                        final double sCover = math.max(cw / width, ch / height);
+                        dispW = width * sContain;
+                        dispH = height * sContain;
+                        maxZoom = sContain > 0 ? math.max(1.0, sCover / sContain) : 1.0;
                       }
 
-                      final double zoom = _effectiveZoom
-                          .clamp(1.0, math.max(1.0, _maxZoom))
-                          .toDouble();
+                      _viewW = cw;
+                      _viewH = ch;
 
-                      return Transform.scale(
-                        scale: zoom,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            // Обложка под видео (чтобы не мигало), масштабируется вместе с ним
-                            if (widget.thumbnailUrl != null)
-                              CachedNetworkImage(
-                                imageUrl: widget.thumbnailUrl!,
-                                fit: BoxFit.contain,
-                                fadeInDuration: Duration.zero,
-                                fadeOutDuration: Duration.zero,
-                                errorWidget: (_, __, ___) =>
-                                    const SizedBox.shrink(),
-                              ),
-                            FittedBox(
+                      // Базовое положение от автора: пропорциональный размер
+                      // между Auto и Full и сдвиг кадра, который не оставляет
+                      // пустых краёв
+                      final double baseScale = 1.0 + _baseLevel * (maxZoom - 1.0);
+                      final double maxPanX = math.max(0.0, (dispW * baseScale - cw) / 2);
+                      final double maxPanY = math.max(0.0, (dispH * baseScale - ch) / 2);
+                      final Offset baseOffset = Offset(
+                        widget.panX.clamp(-1.0, 1.0).toDouble() * maxPanX,
+                        widget.panY.clamp(-1.0, 1.0).toDouble() * maxPanY,
+                      );
+
+                      final Widget content = Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          // Обложка под видео (чтобы не мигало), масштабируется вместе с ним
+                          if (widget.thumbnailUrl != null)
+                            CachedNetworkImage(
+                              imageUrl: widget.thumbnailUrl!,
                               fit: BoxFit.contain,
-                              child: SizedBox(
-                                width: width,
-                                height: height,
-                                child: VideoPlayer(_controller!),
-                              ),
+                              fadeInDuration: Duration.zero,
+                              fadeOutDuration: Duration.zero,
+                              errorWidget: (_, __, ___) => const SizedBox.shrink(),
                             ),
-                          ],
+                          FittedBox(
+                            fit: BoxFit.contain,
+                            child: SizedBox(
+                              width: width,
+                              height: height,
+                              child: VideoPlayer(_controller!),
+                            ),
+                          ),
+                        ],
+                      );
+
+                      // Внешний слой: временный зум зрителя (возвращается назад).
+                      // Внутренний слой: размер, который выбрал автор.
+                      return Transform(
+                        alignment: Alignment.center,
+                        transform: _matrix(_pinchOffset, _pinchZoom),
+                        child: Transform(
+                          alignment: Alignment.center,
+                          transform: _matrix(baseOffset, baseScale),
+                          child: content,
                         ),
                       );
                     },

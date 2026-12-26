@@ -8,12 +8,16 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/services.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 import '../controllers/chat_controller.dart';
 import '../widgets/chat/chat_message_widget.dart';
 import 'user_profile_screen.dart';
 import '../services/block_service.dart';
 import '../services/unread_service.dart';
 import '../extensions/safe_extensions.dart';
+
+// Цвет панели ввода (тот же светло-серый, что у поиска)
+const Color _inputBarColor = Color(0xFFEFEFF2);
 
 class ChatScreen extends StatefulWidget {
   final String chatId;
@@ -951,125 +955,59 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
     );
   }
 
-  Widget _buildWebInputField() {
+  // ============================================================
+  // 💬 ПАНЕЛЬ ВВОДА СООБЩЕНИЯ (в стиле поиска)
+  // Светло-серая, сильно скруглённая, без обводки.
+  // Обводка раньше появлялась из темы приложения (inputDecorationTheme),
+  // поэтому все состояния границы здесь отключены явно.
+  // Одна панель для web и мобильных: отличается только способ отправки
+  // по клавише Enter/Done.
+  // ============================================================
+  Widget _buildReplyPreview() {
     return Container(
-      color: Colors.white,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
+      color: Colors.grey[50],
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Row(
         children: [
-          if (_replyToMessageData != null)
-            Container(
-              color: Colors.grey[50],
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: Row(
-                children: [
-                  Container(
-                    width: 2,
-                    height: 30,
-                    color: Colors.grey[400],
-                    margin: const EdgeInsets.only(right: 12),
-                  ),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _replyToMessageData!['senderId'] == widget.currentUserId 
-                              ? 'You' 
-                              : widget.otherUserName,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey[600],
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          _replyToMessageData!['text'] ?? '',
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: Colors.grey[600],
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: _cancelReply,
-                    icon: Icon(Icons.close, size: 18, color: Colors.grey[400]),
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
-                  ),
-                ],
-              ),
-            ),
           Container(
-            padding: EdgeInsets.only(
-              left: 16,
-              right: 8,
-              top: 8,
-              bottom: MediaQuery.of(context).padding.bottom + 8,
-            ),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              border: Border(
-                top: BorderSide(color: Colors.grey[200]!),
-              ),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
+            width: 2,
+            height: 30,
+            color: Colors.grey[400],
+            margin: const EdgeInsets.only(right: 12),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: TextField(
-                    controller: _chatController.messageTextController,
-                    focusNode: _focusNode,
-                    maxLines: null,
-                    keyboardType: TextInputType.multiline,
-                    textCapitalization: TextCapitalization.sentences,
-                    onChanged: _onTextChanged,
-                    onEditingComplete: () {
-                      final text = _chatController.messageTextController.text;
-                      if (text.isNotEmpty) {
-                        _sendMessage(text);
-                      }
-                    },
-                    decoration: InputDecoration(
-                      hintText: _replyToMessageData != null ? 'Reply...' : 'Message...',
-                      hintStyle: TextStyle(
-                        color: _replyToMessageData != null 
-                            ? Colors.grey[400] 
-                            : Colors.grey[400],
-                      ),
-                      border: InputBorder.none,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                      isDense: true,
-                    ),
-                    style: const TextStyle(
-                      fontSize: 14,
-                      color: Colors.black87,
-                    ),
+                Text(
+                  _replyToMessageData!['senderId'] == widget.currentUserId 
+                      ? 'You' 
+                      : widget.otherUserName,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Colors.grey[600],
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
-                const SizedBox(width: 6),
-                IconButton(
-                  onPressed: () {
-                    final text = _chatController.messageTextController.text;
-                    if (text.isNotEmpty) {
-                      _sendMessage(text);
-                    }
-                  },
-                  icon: const Icon(
-                    Icons.send,
-                    color: Colors.black,
-                    size: 20,
+                const SizedBox(height: 2),
+                Text(
+                  _replyToMessageData!['text'] ?? '',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: Colors.grey[600],
                   ),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
-                  splashRadius: 24,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ],
+            ),
+          ),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _cancelReply,
+            child: Padding(
+              padding: const EdgeInsets.all(6),
+              child: Icon(PhosphorIconsBold.x, size: 16, color: Colors.grey[500]),
             ),
           ),
         ],
@@ -1077,121 +1015,104 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
     );
   }
 
-  Widget _buildNativeInputField() {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (_replyToMessageData != null)
-          Container(
-            color: Colors.grey[50],
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+  Widget _buildSendButton() {
+    final bool hasText = _chatController.messageTextController.text.trim().isNotEmpty;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        final text = _chatController.messageTextController.text;
+        if (text.isNotEmpty) {
+          _sendMessage(text);
+        }
+      },
+      child: Padding(
+        padding: const EdgeInsets.all(10),
+        child: Icon(
+          PhosphorIconsFill.paperPlaneTilt,
+          size: 24,
+          color: hasText ? Colors.black : Colors.grey[400],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildInputPanel({required bool isWeb}) {
+    return Container(
+      color: Colors.white,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_replyToMessageData != null) _buildReplyPreview(),
+          Padding(
+            padding: EdgeInsets.only(
+              left: 12,
+              right: 4,
+              top: 8,
+              bottom: MediaQuery.of(context).padding.bottom + 8,
+            ),
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Container(
-                  width: 2,
-                  height: 30,
-                  color: Colors.grey[400],
-                  margin: const EdgeInsets.only(right: 12),
-                ),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        _replyToMessageData!['senderId'] == widget.currentUserId 
-                            ? 'You' 
-                            : widget.otherUserName,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.grey[600],
-                          fontWeight: FontWeight.w500,
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 44),
+                    decoration: BoxDecoration(
+                      color: _inputBarColor,
+                      borderRadius: BorderRadius.circular(22),
+                    ),
+                    child: TextField(
+                      controller: _chatController.messageTextController,
+                      focusNode: _focusNode,
+                      minLines: 1,
+                      maxLines: 5,
+                      keyboardType: TextInputType.multiline,
+                      textCapitalization: TextCapitalization.sentences,
+                      textAlignVertical: TextAlignVertical.center,
+                      cursorColor: Colors.black,
+                      onChanged: _onTextChanged,
+                      onEditingComplete: isWeb
+                          ? () {
+                              final text = _chatController.messageTextController.text;
+                              if (text.isNotEmpty) {
+                                _sendMessage(text);
+                              }
+                            }
+                          : null,
+                      onSubmitted: isWeb ? null : _sendMessage,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        color: Colors.black87,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: _replyToMessageData != null ? 'Reply' : 'Message',
+                        hintStyle: const TextStyle(
+                          color: Colors.black45,
+                          fontSize: 15,
+                        ),
+                        filled: false,
+                        isDense: true,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        disabledBorder: InputBorder.none,
+                        errorBorder: InputBorder.none,
+                        focusedErrorBorder: InputBorder.none,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
                         ),
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        _replyToMessageData!['text'] ?? '',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: Colors.grey[600],
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
+                    ),
                   ),
                 ),
-                IconButton(
-                  onPressed: _cancelReply,
-                  icon: Icon(Icons.close, size: 18, color: Colors.grey[400]),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
-                ),
+                const SizedBox(width: 2),
+                _buildSendButton(),
               ],
             ),
           ),
-        Container(
-          padding: EdgeInsets.only(
-            left: 16,
-            right: 8,
-            top: 8,
-            bottom: MediaQuery.of(context).padding.bottom + 8,
-          ),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            border: Border(
-              top: BorderSide(color: Colors.grey[200]!),
-            ),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _chatController.messageTextController,
-                  focusNode: _focusNode,
-                  maxLines: null,
-                  keyboardType: TextInputType.multiline,
-                  textCapitalization: TextCapitalization.sentences,
-                  onChanged: _onTextChanged,
-                  onSubmitted: _sendMessage,
-                  decoration: InputDecoration(
-                    hintText: _replyToMessageData != null ? 'Reply...' : 'Message...',
-                    hintStyle: TextStyle(
-                      color: _replyToMessageData != null 
-                          ? Colors.grey[400] 
-                          : Colors.grey[400],
-                    ),
-                    border: InputBorder.none,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                    isDense: true,
-                  ),
-                  style: const TextStyle(
-                    fontSize: 14,
-                    color: Colors.black87,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              IconButton(
-                onPressed: () {
-                  final text = _chatController.messageTextController.text;
-                  if (text.isNotEmpty) {
-                    _sendMessage(text);
-                  }
-                },
-                icon: const Icon(
-                  Icons.send,
-                  color: Colors.black,
-                  size: 20,
-                ),
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(),
-                splashRadius: 24,
-              ),
-            ],
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -1257,7 +1178,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                     child: _buildMessagesList(),
                   ),
                 ),
-                kIsWeb ? _buildWebInputField() : _buildNativeInputField(),
+                _buildInputPanel(isWeb: kIsWeb),
               ],
             ),
     );

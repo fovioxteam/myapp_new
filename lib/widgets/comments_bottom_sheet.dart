@@ -1,5 +1,7 @@
 // lib/widgets/comments_bottom_sheet.dart
 
+import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -31,7 +33,7 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
   final TextEditingController _controller = TextEditingController();
   final FocusNode _focusNode = FocusNode();
   bool _isSending = false;
-  
+
   final PostController _postController = Get.find<PostController>();
   final ProfileController _profileController = Get.find<ProfileController>();
 
@@ -41,89 +43,44 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
 
   final Map<String, bool> _expandedReplies = {};
 
-  final ScrollController _scrollController = ScrollController();
+  // Контроллер прокрутки самого списка (его отдаёт DraggableScrollableSheet)
+  ScrollController? _listController;
 
-  // Пагинация
-  final int _pageSize = 20;
-  DocumentSnapshot? _lastDoc;
-  bool _hasMore = true;
-  bool _isLoadingMore = false;
-  int _totalComments = 0;
+  static const int _pageSize = 20;
+
+  // ⚡ Поток комментариев создаётся ОДИН раз.
+  // Раньше он создавался заново на каждой перерисовке (каждая буква, открытие
+  // клавиатуры), и Firestore каждый раз подписывался заново.
+  late final Stream<QuerySnapshot> _commentsStream;
 
   // ============================================================
-  // 🔥 КЭШ ДЛЯ ДАННЫХ ПОЛЬЗОВАТЕЛЕЙ (ОДИН РАЗ ЗАГРУЖАЕМ)
+  // 🔥 КЭШ ДАННЫХ ПОЛЬЗОВАТЕЛЕЙ
+  // Комментарии показываются сразу с именем и аватаркой, которые уже лежат
+  // в самом комментарии. Свежие данные профилей докачиваются ОДНИМ пакетом
+  // в фоне, а не отдельным запросом на каждый комментарий.
   // ============================================================
   final Map<String, Map<String, String>> _userCache = {};
-  final Map<String, bool> _loadingUsers = {};
+  final Set<String> _requestedUsers = {};
 
   @override
   void initState() {
     super.initState();
     print('📱 [CommentsBottomSheet] INIT for post: ${widget.photoId}');
-    _loadTotalComments();
-    _scrollController.addListener(_onScroll);
+
+    _commentsStream = FirebaseFirestore.instance
+        .collection('posts')
+        .doc(widget.photoId)
+        .collection('comments')
+        .orderBy('createdAt', descending: true)
+        .limit(_pageSize)
+        .snapshots();
   }
 
   @override
   void dispose() {
     _controller.dispose();
     _focusNode.dispose();
-    _scrollController.dispose();
     super.dispose();
-  }
-
-  void _onScroll() {
-    if (_scrollController.position.pixels >= 
-        _scrollController.position.maxScrollExtent - 200) {
-      _loadMoreComments();
-    }
-  }
-
-  Future<void> _loadTotalComments() async {
-    try {
-      final snapshot = await FirebaseFirestore.instance
-          .collection('posts')
-          .doc(widget.photoId)
-          .collection('comments')
-          .count()
-          .get();
-      setState(() {
-        _totalComments = snapshot.count ?? 0;
-      });
-    } catch (e) {
-      print('Error loading total comments: $e');
-    }
-  }
-
-  Future<void> _loadMoreComments() async {
-    if (_isLoadingMore || !_hasMore) return;
-    
-    setState(() => _isLoadingMore = true);
-    
-    try {
-      Query query = FirebaseFirestore.instance
-          .collection('posts')
-          .doc(widget.photoId)
-          .collection('comments')
-          .orderBy('createdAt', descending: true)
-          .limit(_pageSize);
-      
-      if (_lastDoc != null) {
-        query = query.startAfterDocument(_lastDoc!);
-      }
-      
-      final snapshot = await query.get();
-      
-      setState(() {
-        _lastDoc = snapshot.docs.isNotEmpty ? snapshot.docs.last : null;
-        _hasMore = snapshot.docs.length == _pageSize;
-        _isLoadingMore = false;
-      });
-      
-    } catch (e) {
-      print('Error loading more comments: $e');
-      setState(() => _isLoadingMore = false);
-    }
   }
 
   void _cancelReply() {
@@ -147,7 +104,7 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
           .where('username', isEqualTo: username)
           .limit(1)
           .get();
-      
+
       if (userQuery.docs.isNotEmpty) {
         return userQuery.docs.first.id;
       }
@@ -170,7 +127,7 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
     String? commentText,
   }) async {
     if (userId == senderId) return;
-    
+
     try {
       await FirebaseFirestore.instance.collection('notifications').add({
         'userId': userId,
@@ -192,6 +149,65 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
     }
   }
 
+  /// Уведомления отправляются в фоне, чтобы поле ввода очищалось сразу
+  Future<void> _notifyAfterComment({
+    required String text,
+    required String commentId,
+    required String username,
+    required String userAvatar,
+    required String currentUserId,
+    required String? replyToUserId,
+  }) async {
+    if (widget.postOwnerId != currentUserId && replyToUserId == null) {
+      await _sendNotification(
+        userId: widget.postOwnerId,
+        type: 'comment',
+        senderId: currentUserId,
+        senderName: username,
+        senderAvatar: userAvatar,
+        title: 'New Comment',
+        body: 'commented on your post: "$text"',
+        postId: widget.photoId,
+        commentId: commentId,
+        commentText: text,
+      );
+    }
+
+    if (replyToUserId != null && replyToUserId != currentUserId) {
+      await _sendNotification(
+        userId: replyToUserId,
+        type: 'comment',
+        senderId: currentUserId,
+        senderName: username,
+        senderAvatar: userAvatar,
+        title: 'New Reply',
+        body: 'replied to your comment: "$text"',
+        postId: widget.photoId,
+        commentId: commentId,
+        commentText: text,
+      );
+    }
+
+    final mentions = _extractMentions(text);
+    for (final mentionedUsername in mentions) {
+      final mentionedUserId = await _getUserIdByUsername(mentionedUsername);
+      if (mentionedUserId != null && mentionedUserId != currentUserId) {
+        await _sendNotification(
+          userId: mentionedUserId,
+          type: 'mention',
+          senderId: currentUserId,
+          senderName: username,
+          senderAvatar: userAvatar,
+          title: 'Mention',
+          body: 'mentioned you in a comment: "$text"',
+          postId: widget.photoId,
+          commentId: commentId,
+          commentText: text,
+        );
+      }
+    }
+  }
+
   Future<void> _addComment() async {
     final text = _controller.text.trim();
 
@@ -205,6 +221,11 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
     print('\n📝📝📝 [CommentsBottomSheet] ========== ADDING COMMENT ==========');
     print('📝 Post ID: ${widget.photoId}');
     print('📝 Comment text: "$text"');
+
+    // Запоминаем, кому отвечаем (дальше мы сразу сбросим ответ в интерфейсе)
+    final replyToUserId = _replyingToUserId;
+    final replyToUsername = _replyingToUsername;
+    final replyToCommentId = _replyingToCommentId;
 
     try {
       final userDoc = await FirebaseFirestore.instance
@@ -226,13 +247,11 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
         'likedBy': [],
       };
 
-      String? commentId;
-      
-      if (_replyingToUserId != null) {
-        commentData['replyToUserId'] = _replyingToUserId;
-        commentData['replyToUsername'] = _replyingToUsername;
-        commentData['replyToCommentId'] = _replyingToCommentId;
-        commentData['parentId'] = _replyingToCommentId;
+      if (replyToUserId != null) {
+        commentData['replyToUserId'] = replyToUserId;
+        commentData['replyToUsername'] = replyToUsername;
+        commentData['replyToCommentId'] = replyToCommentId;
+        commentData['parentId'] = replyToCommentId;
       }
 
       final docRef = await FirebaseFirestore.instance
@@ -240,8 +259,8 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
           .doc(widget.photoId)
           .collection('comments')
           .add(commentData);
-      
-      commentId = docRef.id;
+
+      final commentId = docRef.id;
 
       await FirebaseFirestore.instance
           .collection('posts')
@@ -251,77 +270,34 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
       });
 
       _postController.incrementComments(widget.photoId);
-      
+
       print('✅ Comment added and counter incremented in PostController');
 
-      if (widget.postOwnerId != currentUser.uid && _replyingToUserId == null) {
-        await _sendNotification(
-          userId: widget.postOwnerId,
-          type: 'comment',
-          senderId: currentUser.uid,
-          senderName: username,
-          senderAvatar: userAvatar,
-          title: 'New Comment',
-          body: 'commented on your post: "$text"',
-          postId: widget.photoId,
-          commentId: commentId,
-          commentText: text,
-        );
-      }
-      
-      if (_replyingToUserId != null && _replyingToUserId != currentUser.uid) {
-        await _sendNotification(
-          userId: _replyingToUserId!,
-          type: 'comment',
-          senderId: currentUser.uid,
-          senderName: username,
-          senderAvatar: userAvatar,
-          title: 'New Reply',
-          body: 'replied to your comment: "$text"',
-          postId: widget.photoId,
-          commentId: commentId,
-          commentText: text,
-        );
-      }
-      
-      final mentions = _extractMentions(text);
-      for (final mentionedUsername in mentions) {
-        final mentionedUserId = await _getUserIdByUsername(mentionedUsername);
-        if (mentionedUserId != null && mentionedUserId != currentUser.uid) {
-          await _sendNotification(
-            userId: mentionedUserId,
-            type: 'mention',
-            senderId: currentUser.uid,
-            senderName: username,
-            senderAvatar: userAvatar,
-            title: 'Mention',
-            body: 'mentioned you in a comment: "$text"',
-            postId: widget.photoId,
-            commentId: commentId,
-            commentText: text,
-          );
-        }
-      }
-      
-      print('📝📝📝 ========== COMMENT ADDED SUCCESSFULLY ==========\n');
-
+      // ⚡ Поле очищаем сразу, уведомления уходят в фоне
       _controller.clear();
       _cancelReply();
 
-      setState(() {
-        _totalComments++;
-      });
+      unawaited(_notifyAfterComment(
+        text: text,
+        commentId: commentId,
+        username: username.toString(),
+        userAvatar: userAvatar.toString(),
+        currentUserId: currentUser.uid,
+        replyToUserId: replyToUserId,
+      ));
+
+      print('📝📝📝 ========== COMMENT ADDED SUCCESSFULLY ==========\n');
 
       Future.delayed(const Duration(milliseconds: 300), () {
-        if (_scrollController.hasClients) {
-          _scrollController.animateTo(
+        final lc = _listController;
+        if (mounted && lc != null && lc.hasClients) {
+          lc.animateTo(
             0,
             duration: const Duration(milliseconds: 500),
             curve: Curves.easeOut,
           );
         }
       });
-
     } catch (e) {
       print('❌❌❌ [CommentsBottomSheet] ERROR adding comment: $e');
     } finally {
@@ -375,7 +351,7 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
 
   void _navigateToProfile(String userId) {
     final currentUserId = FirebaseAuth.instance.currentUser?.uid;
-    
+
     if (currentUserId != null && userId == currentUserId) {
       Navigator.pop(context);
       if (Get.currentRoute == '/profile') {
@@ -410,51 +386,118 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
   }
 
   // ============================================================
-  // 🔥 ПОЛУЧЕНИЕ ДАННЫХ ПОЛЬЗОВАТЕЛЯ С КЭШИРОВАНИЕМ
+  // ⚡ ПАКЕТНАЯ ДОГРУЗКА ПРОФИЛЕЙ
+  // Один запрос на 30 пользователей вместо отдельного запроса на каждого.
+  // Если правила Firestore не разрешают такие запросы, падаем на обычные get().
   // ============================================================
-  Future<Map<String, String>> _getUserData(String userId) async {
-    // 🔥 ЕСЛИ УЖЕ ЗАГРУЖЕНО — ВОЗВРАЩАЕМ ИЗ КЭША
-    if (_userCache.containsKey(userId)) {
-      return _userCache[userId]!;
+  void _ensureUsers(List<QueryDocumentSnapshot> docs) {
+    final missing = <String>{};
+    for (final d in docs) {
+      final data = d.data() as Map<String, dynamic>;
+      final id = data['userId']?.toString() ?? '';
+      if (id.isNotEmpty && !_userCache.containsKey(id) && !_requestedUsers.contains(id)) {
+        missing.add(id);
+      }
     }
+    if (missing.isEmpty) return;
 
-    // 🔥 ЕСЛИ УЖЕ ЗАГРУЖАЕТСЯ — ЖДЁМ
-    if (_loadingUsers[userId] == true) {
-      // Ждём завершения загрузки
-      await Future.delayed(const Duration(milliseconds: 50));
-      return _userCache[userId] ?? {'username': 'User', 'avatarUrl': ''};
-    }
+    _requestedUsers.addAll(missing);
+    unawaited(_fetchUsers(missing.toList()));
+  }
 
-    _loadingUsers[userId] = true;
+  void _putUserDoc(DocumentSnapshot doc) {
+    if (!doc.exists) return;
+    final data = (doc.data() as Map<String, dynamic>?) ?? {};
+    _userCache[doc.id] = {
+      'username': data['username']?.toString() ?? '',
+      'avatarUrl': data['avatarUrl']?.toString() ?? '',
+    };
+  }
 
+  Future<void> _fetchUsers(List<String> ids) async {
     try {
-      final userDoc = await FirebaseFirestore.instance
+      final chunks = <List<String>>[];
+      for (int i = 0; i < ids.length; i += 30) {
+        chunks.add(ids.sublist(i, math.min(i + 30, ids.length)));
+      }
+
+      final results = await Future.wait(chunks.map((chunk) => FirebaseFirestore.instance
           .collection('users')
-          .doc(userId)
-          .get();
-      
-      if (userDoc.exists) {
-        final data = userDoc.data() ?? {};
-        final result = {
-          'username': data['username']?.toString() ?? 'User',
-          'avatarUrl': data['avatarUrl']?.toString() ?? '',
-        };
-        _userCache[userId] = result;
-        _loadingUsers[userId] = false;
-        return result;
+          .where(FieldPath.documentId, whereIn: chunk)
+          .get()));
+
+      for (final qs in results) {
+        for (final doc in qs.docs) {
+          _putUserDoc(doc);
+        }
       }
     } catch (e) {
-      print('❌ Error fetching user data: $e');
+      print('⚠️ [Comments] Batch user fetch failed, falling back to single reads: $e');
+      try {
+        final docs = await Future.wait(ids.map(
+            (id) => FirebaseFirestore.instance.collection('users').doc(id).get()));
+        for (final doc in docs) {
+          _putUserDoc(doc);
+        }
+      } catch (e2) {
+        print('❌ Error fetching user data: $e2');
+        _requestedUsers.removeAll(ids); // чтобы можно было попробовать ещё раз
+      }
     }
-    
-    _loadingUsers[userId] = false;
-    return {'username': 'User', 'avatarUrl': ''};
+
+    if (mounted) setState(() {});
+  }
+
+  // ============================================================
+  // Скелетон: показываем сразу, пока приходят первые данные
+  // ============================================================
+  Widget _buildSkeleton() {
+    Widget bar(double w, double h) => Container(
+          width: w,
+          height: h,
+          decoration: BoxDecoration(
+            color: Colors.grey[200],
+            borderRadius: BorderRadius.circular(6),
+          ),
+        );
+
+    return ListView.builder(
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: 6,
+      itemBuilder: (context, index) {
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(color: Colors.grey[200], shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    bar(90, 12),
+                    const SizedBox(height: 8),
+                    bar(double.infinity, 14),
+                    const SizedBox(height: 6),
+                    bar(160, 14),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final mediaQuery = MediaQuery.of(context);
-    final bottomPadding = mediaQuery.viewInsets.bottom;
+    final bottomPadding = MediaQuery.viewInsetsOf(context).bottom;
     final keyboardOpen = bottomPadding > 0;
 
     return GestureDetector(
@@ -465,6 +508,8 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
         minChildSize: 0.4,
         maxChildSize: 0.9,
         builder: (context, scrollController) {
+          _listController = scrollController;
+
           return Container(
             decoration: const BoxDecoration(
               color: Colors.white,
@@ -484,13 +529,7 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
 
                 Expanded(
                   child: StreamBuilder<QuerySnapshot>(
-                    stream: FirebaseFirestore.instance
-                        .collection('posts')
-                        .doc(widget.photoId)
-                        .collection('comments')
-                        .orderBy('createdAt', descending: true)
-                        .limit(_pageSize)
-                        .snapshots(),
+                    stream: _commentsStream,
                     builder: (context, snapshot) {
                       if (snapshot.hasError) {
                         return Center(
@@ -503,7 +542,7 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
                                 'Failed to load comments',
                                 style: TextStyle(
                                   fontSize: 15,
-                                  color: Colors.grey[600]
+                                  color: Colors.grey[600],
                                 ),
                               ),
                             ],
@@ -512,7 +551,7 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
                       }
 
                       if (!snapshot.hasData) {
-                        return const Center(child: CircularProgressIndicator());
+                        return _buildSkeleton();
                       }
 
                       final comments = snapshot.data!.docs;
@@ -544,6 +583,11 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
                           ),
                         );
                       }
+
+                      // Фоновая догрузка свежих профилей (после построения кадра)
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (mounted) _ensureUsers(comments);
+                      });
 
                       final rootComments = comments
                           .where((doc) {
@@ -618,7 +662,6 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
                             maxLines: null,
                             keyboardType: TextInputType.multiline,
                             textCapitalization: TextCapitalization.sentences,
-                            onChanged: (text) => setState(() {}),
                             decoration: InputDecoration(
                               hintText: _replyingToUserId != null
                                   ? 'Reply to @$_replyingToUsername...'
@@ -639,20 +682,23 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
                           ),
                         ),
                         const SizedBox(width: 8),
-                        IconButton(
-                          onPressed: (_controller.text.trim().isNotEmpty && !_isSending)
-                              ? _addComment
-                              : null,
-                          icon: Icon(
-                            Icons.send,
-                            color: (_controller.text.trim().isNotEmpty && !_isSending)
-                                ? Colors.black
-                                : Colors.grey[400],
-                            size: 24,
-                          ),
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(),
-                          splashRadius: 24,
+                        // ⚡ Перерисовывается только кнопка, а не весь список
+                        ValueListenableBuilder<TextEditingValue>(
+                          valueListenable: _controller,
+                          builder: (context, value, _) {
+                            final bool canSend = value.text.trim().isNotEmpty && !_isSending;
+                            return IconButton(
+                              onPressed: canSend ? _addComment : null,
+                              icon: Icon(
+                                Icons.send,
+                                color: canSend ? Colors.black : Colors.grey[400],
+                                size: 24,
+                              ),
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(),
+                              splashRadius: 24,
+                            );
+                          },
                         ),
                       ],
                     ),
@@ -667,7 +713,9 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
   }
 
   // ============================================================
-  // 🔥 ПОСТРОЕНИЕ КОММЕНТАРИЯ (ДИЗАЙН СОХРАНЁН, КЭШИРОВАНИЕ ДОБАВЛЕНО)
+  // 🔥 ПОСТРОЕНИЕ КОММЕНТАРИЯ
+  // Данные пользователя берём из кэша, а пока его нет, из самого комментария.
+  // Никаких FutureBuilder и IntrinsicHeight на каждый комментарий.
   // ============================================================
   Widget _buildCommentTile(DocumentSnapshot commentDoc, List<DocumentSnapshot> allComments) {
     final comment = commentDoc.data() as Map<String, dynamic>;
@@ -688,207 +736,194 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
     final hasReplies = replies.isNotEmpty;
     final isExpanded = _expandedReplies[commentId] ?? false;
 
-    // ============================================================
-    // 🔥 РЕЗЕРВНЫЕ ДАННЫЕ ИЗ КОММЕНТАРИЯ (ПОКА НЕТ КЭША)
-    // ============================================================
-    final fallbackUsername = comment['username'] ?? 'User';
-    final fallbackAvatar = comment['userAvatar'] ?? '';
+    final cachedUser = _userCache[userId];
+    final String currentUsername =
+        (cachedUser != null && (cachedUser['username'] ?? '').isNotEmpty)
+            ? cachedUser['username']!
+            : (comment['username']?.toString() ?? 'User');
+    final String currentAvatar =
+        (cachedUser != null && (cachedUser['avatarUrl'] ?? '').isNotEmpty)
+            ? cachedUser['avatarUrl']!
+            : (comment['userAvatar']?.toString() ?? '');
 
-    // ============================================================
-    // 🔥 ИСПОЛЬЗУЕМ FutureBuilder С КЭШЕМ
-    // ============================================================
-    return FutureBuilder<Map<String, String>>(
-      future: _getUserData(userId),
-      builder: (context, userSnapshot) {
-        // 🔥 БЕРЕМ ДАННЫЕ ИЗ КЭША ИЛИ РЕЗЕРВ
-        final currentUsername = userSnapshot.hasData 
-            ? userSnapshot.data!['username'] ?? fallbackUsername
-            : fallbackUsername;
-        final currentAvatar = userSnapshot.hasData 
-            ? userSnapshot.data!['avatarUrl'] ?? fallbackAvatar
-            : fallbackAvatar;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              GestureDetector(
+                onTap: () => _navigateToProfile(userId),
+                child: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.grey[200],
+                    image: currentAvatar.isNotEmpty
+                        ? DecorationImage(
+                            // ⚡ Аватарка декодируется в маленьком размере
+                            image: CachedNetworkImageProvider(currentAvatar, maxWidth: 120),
+                            fit: BoxFit.cover,
+                          )
+                        : null,
+                  ),
+                  child: currentAvatar.isEmpty
+                      ? Icon(Icons.person, color: Colors.grey[400], size: 22)
+                      : null,
+                ),
+              ),
+              const SizedBox(width: 12),
 
-        return Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: IntrinsicHeight(
-                child: Row(
+              Expanded(
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    GestureDetector(
-                      onTap: () => _navigateToProfile(userId),
-                      child: Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Colors.grey[200],
-                          image: currentAvatar.isNotEmpty
-                              ? DecorationImage(
-                                  image: CachedNetworkImageProvider(currentAvatar),
-                                  fit: BoxFit.cover,
-                                )
-                              : null,
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        GestureDetector(
+                          onTap: () => _navigateToProfile(userId),
+                          child: Text(
+                            currentUsername,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 14,
+                              color: Colors.black,
+                            ),
+                          ),
                         ),
-                        child: currentAvatar.isEmpty
-                            ? Icon(Icons.person, color: Colors.grey[400], size: 22)
-                            : null,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              GestureDetector(
-                                onTap: () => _navigateToProfile(userId),
-                                child: Text(
-                                  currentUsername,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 14,
-                                    color: Colors.black,
-                                  ),
-                                ),
-                              ),
-                              if (timestamp != null) ...[
-                                const SizedBox(width: 6),
-                                Text(
-                                  _getTimeAgo(timestamp),
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: Colors.grey[500],
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          
+                        if (timestamp != null) ...[
+                          const SizedBox(width: 6),
                           Text(
-                            comment['text'] ?? '',
+                            _getTimeAgo(timestamp),
                             style: TextStyle(
-                              fontSize: 16,
-                              color: Colors.grey[900],
-                              fontWeight: FontWeight.w400,
-                              height: 1.4,
-                            ),
-                          ),
-                          
-                          if (comment['replyToUsername'] != null)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 3),
-                              child: Text(
-                                'Replying to @${comment['replyToUsername']}',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.grey[500],
-                                  fontStyle: FontStyle.italic,
-                                ),
-                              ),
-                            ),
-                          
-                          const SizedBox(height: 6),
-
-                          GestureDetector(
-                            onTap: () => _setReply(
-                              userId,
-                              currentUsername,
-                              commentDoc.id,
-                            ),
-                            child: Text(
-                              'Reply',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Colors.grey[600],
-                                fontWeight: FontWeight.w500,
-                              ),
+                              fontSize: 12,
+                              color: Colors.grey[500],
                             ),
                           ),
                         ],
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+
+                    Text(
+                      comment['text'] ?? '',
+                      style: TextStyle(
+                        fontSize: 16,
+                        color: Colors.grey[900],
+                        fontWeight: FontWeight.w400,
+                        height: 1.4,
                       ),
                     ),
 
-                    Container(
-                      margin: const EdgeInsets.only(left: 8),
-                      child: GestureDetector(
-                        onTap: () => _toggleLike(
-                          commentId,
-                          likedBy,
-                          comment['likes'] ?? 0,
-                        ),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                isLiked ? Icons.favorite : Icons.favorite_border,
-                                color: isLiked ? Colors.black : Colors.grey[400],
-                                size: 22,
-                              ),
-                              if ((comment['likes'] ?? 0) > 0)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 3),
-                                  child: Text(
-                                    '${comment['likes']}',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                      color: isLiked ? Colors.black : Colors.grey[600],
-                                    ),
-                                  ),
-                                ),
-                            ],
+                    if (comment['replyToUsername'] != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(
+                          'Replying to @${comment['replyToUsername']}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey[500],
+                            fontStyle: FontStyle.italic,
                           ),
+                        ),
+                      ),
+
+                    const SizedBox(height: 6),
+
+                    GestureDetector(
+                      onTap: () => _setReply(
+                        userId,
+                        currentUsername,
+                        commentDoc.id,
+                      ),
+                      child: Text(
+                        'Reply',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Colors.grey[600],
+                          fontWeight: FontWeight.w500,
                         ),
                       ),
                     ),
                   ],
                 ),
               ),
-            ),
 
-            if (hasReplies)
-              Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(left: 52, right: 16, bottom: 4),
-                    child: GestureDetector(
-                      onTap: () => _toggleReplies(commentId),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 24,
-                            height: 2,
-                            color: Colors.grey[300],
-                          ),
-                          const SizedBox(width: 12),
-                          Text(
-                            isExpanded ? 'Hide replies' : 'View ${replies.length} repl${replies.length == 1 ? 'y' : 'ies'}',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500,
-                              color: Colors.grey[600],
+              Container(
+                margin: const EdgeInsets.only(left: 8),
+                child: GestureDetector(
+                  onTap: () => _toggleLike(
+                    commentId,
+                    likedBy,
+                    comment['likes'] ?? 0,
+                  ),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          isLiked ? Icons.favorite : Icons.favorite_border,
+                          color: isLiked ? Colors.black : Colors.grey[400],
+                          size: 22,
+                        ),
+                        if ((comment['likes'] ?? 0) > 0)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: Text(
+                              '${comment['likes']}',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: isLiked ? Colors.black : Colors.grey[600],
+                              ),
                             ),
                           ),
-                        ],
-                      ),
+                      ],
                     ),
                   ),
-                  
-                  if (isExpanded)
-                    ...replies.map((replyDoc) => _buildCommentTile(replyDoc, allComments)),
-                ],
+                ),
               ),
-          ],
-        );
-      },
+            ],
+          ),
+        ),
+
+        if (hasReplies)
+          Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(left: 52, right: 16, bottom: 4),
+                child: GestureDetector(
+                  onTap: () => _toggleReplies(commentId),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 24,
+                        height: 2,
+                        color: Colors.grey[300],
+                      ),
+                      const SizedBox(width: 12),
+                      Text(
+                        isExpanded ? 'Hide replies' : 'View ${replies.length} repl${replies.length == 1 ? 'y' : 'ies'}',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: Colors.grey[600],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              if (isExpanded)
+                ...replies.map((replyDoc) => _buildCommentTile(replyDoc, allComments)),
+            ],
+          ),
+      ],
     );
   }
 }
