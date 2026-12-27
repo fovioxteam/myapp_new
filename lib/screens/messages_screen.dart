@@ -16,6 +16,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../services/unread_service.dart';
 import 'guest_messages_screen.dart';
 import '../services/auth_service.dart';
+import '../widgets/empty_state.dart';
 
 // Цвет поисковой строки (тот же, что на экране поиска)
 const Color _searchBarColor = Color(0xFFEFEFF2);
@@ -46,7 +47,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
   final TextEditingController _searchController = TextEditingController();
   Timer? _debounceTimer;
   final ScrollController _scrollController = ScrollController();
-  late Worker _blockWorker;
+  Worker? _blockWorker; // у гостя не создаётся
 
   @override
   void initState() {
@@ -83,7 +84,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
     _debounceTimer?.cancel();
     _searchController.dispose();
     _scrollController.dispose();
-    _blockWorker.dispose();
+    _blockWorker?.dispose();
     super.dispose();
   }
 
@@ -136,9 +137,9 @@ class _MessagesScreenState extends State<MessagesScreen> {
         return Container(
           padding: const EdgeInsets.all(8),
           child: const Icon(
-            CupertinoIcons.bell,
+            PhosphorIconsBold.bell,
             color: Colors.black,
-            size: 24,
+            size: 28,
           ),
         );
       }
@@ -149,9 +150,9 @@ class _MessagesScreenState extends State<MessagesScreen> {
           Container(
             padding: const EdgeInsets.all(8),
             child: const Icon(
-              CupertinoIcons.bell,
+              PhosphorIconsBold.bell,
               color: Colors.black,
-              size: 24,
+              size: 28,
             ),
           ),
           Positioned(
@@ -221,35 +222,10 @@ class _MessagesScreenState extends State<MessagesScreen> {
   }
 
   Widget _buildLoginRequiredState() {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Icon(
-            CupertinoIcons.chat_bubble_2,
-            size: 64,
-            color: Color(0xFF8E8E93),
-          ),
-          const SizedBox(height: 16),
-          const Text(
-            'Login Required',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w600,
-              color: Colors.black,
-            ),
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'Please login to view your messages',
-            style: TextStyle(
-              fontSize: 14,
-              color: Color(0xFF8E8E93),
-            ),
-            textAlign: TextAlign.center,
-          ),
-        ],
-      ),
+    return const EmptyState(
+      icon: PhosphorIconsBold.chatsCircle,
+      title: 'Login Required',
+      subtitle: 'Please login to view your messages',
     );
   }
 
@@ -312,7 +288,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
               ? CachedNetworkImageProvider(avatarUrl) as ImageProvider
               : null,
           child: avatarUrl.isEmpty
-              ? const Icon(Icons.person, color: Colors.grey, size: 24)
+              ? const Icon(PhosphorIconsFill.user, color: Colors.grey, size: 24)
               : null,
         ),
         title: Text(
@@ -414,7 +390,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                       ? CachedNetworkImageProvider(avatarUrl) as ImageProvider
                       : null,
                   child: avatarUrl.isEmpty
-                      ? const Icon(Icons.person, color: Colors.grey, size: 28)
+                      ? const Icon(PhosphorIconsFill.user, color: Colors.grey, size: 28)
                       : null,
                 ),
                 if (_controller.onlineStatuses[otherUserId] == true)
@@ -453,13 +429,13 @@ class _MessagesScreenState extends State<MessagesScreen> {
                 if (isVerified)
                   const Padding(
                     padding: EdgeInsets.only(left: 4),
-                    child: Icon(CupertinoIcons.checkmark_seal_fill, color: Colors.black, size: 14),
+                    child: Icon(PhosphorIconsFill.sealCheck, color: Colors.black, size: 14),
                   ),
                 if (isMuted)
                   const Padding(
                     padding: EdgeInsets.only(left: 4),
                     child: Icon(
-                      CupertinoIcons.bell_slash,
+                      PhosphorIconsBold.bellSlash,
                       color: Color(0xFF8E8E93),
                       size: 14,
                     ),
@@ -509,99 +485,20 @@ class _MessagesScreenState extends State<MessagesScreen> {
   }
 
   Widget _buildEmptySearchState() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(
-              CupertinoIcons.search,
-              size: 80,
-              color: Colors.grey,
-            ),
-            const SizedBox(height: 20),
-            const Text(
-              'No messages found',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w600,
-                color: Colors.grey,
-              ),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Try searching with a different name',
-              style: TextStyle(
-                fontSize: 14,
-                color: Colors.grey,
-              ),
-              textAlign: TextAlign.center,
-            ),
-          ],
-        ),
-      ),
+    return const EmptyState(
+      icon: PhosphorIconsBold.magnifyingGlass,
+      title: 'No messages found',
+      subtitle: 'Try searching with a different name',
     );
   }
 
   Widget _buildEmptyState() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(
-              CupertinoIcons.chat_bubble_2_fill,
-              size: 80,
-              color: Color.fromARGB(255, 214, 214, 214),
-            ),
-            const SizedBox(height: 20),
-            const Text(
-              'No Messages Yet',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w600,
-                color: Colors.grey,
-              ),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Start conversations with your friends',
-              style: TextStyle(
-                fontSize: 14,
-                color: Colors.grey,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 24),
-            ElevatedButton(
-              onPressed: () {
-                // Проверяем, что пользователь авторизован
-                if (currentUser != null) {
-                  _openNewMessageScreen();
-                } else {
-                  Get.snackbar(
-                    'Error',
-                    'Please login to start a conversation',
-                    backgroundColor: Colors.black,
-                    colorText: Colors.white,
-                  );
-                }
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.black,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8),
-                ),
-              ),
-              child: const Text('Start New Conversation'),
-            ),
-          ],
-        ),
-      ),
+    return EmptyState(
+      icon: PhosphorIconsBold.chatsCircle,
+      title: 'No Messages Yet',
+      subtitle: 'Start conversations with your friends',
+      buttonText: 'Start New Conversation',
+      onPressed: _openNewMessageScreen,
     );
   }
 
@@ -649,7 +546,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                             ? CachedNetworkImageProvider(avatarUrl) as ImageProvider
                             : null,
                         child: avatarUrl.isEmpty
-                            ? const Icon(Icons.person, color: Colors.grey, size: 28)
+                            ? const Icon(PhosphorIconsFill.user, color: Colors.grey, size: 28)
                             : null,
                       ),
                       const SizedBox(width: 16),
@@ -685,7 +582,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                 const SizedBox(height: 24),
                 
                 ListTile(
-                  leading: const Icon(CupertinoIcons.delete, color: Colors.red),
+                  leading: const Icon(PhosphorIconsBold.trash, color: Colors.red),
                   title: const Text(
                     'Delete chat',
                     style: TextStyle(color: Colors.red),
@@ -715,7 +612,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                 
                 ListTile(
                   leading: Icon(
-                    isMuted ? CupertinoIcons.bell_slash : CupertinoIcons.bell,
+                    isMuted ? PhosphorIconsBold.bellSlash : PhosphorIconsBold.bell,
                     color: Colors.black,
                   ),
                   title: Text(
@@ -730,7 +627,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
                 
                 ListTile(
                   leading: Icon(
-                    isBlocked ? CupertinoIcons.xmark_circle_fill : CupertinoIcons.xmark,
+                    isBlocked ? PhosphorIconsFill.xCircle : PhosphorIconsBold.prohibit,
                     color: isBlocked ? Colors.grey : Colors.red,
                   ),
                   title: Text(
@@ -926,7 +823,10 @@ class _MessagesScreenState extends State<MessagesScreen> {
         backgroundColor: Colors.white,
         elevation: 0.5,
         scrolledUnderElevation: 0,
-        title: Container(),
+        title: const Text(
+          'Messages',
+          style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: Colors.black),
+        ),
         centerTitle: false,
         actions: [
           IconButton(
@@ -938,9 +838,9 @@ class _MessagesScreenState extends State<MessagesScreen> {
           ),
           IconButton(
             icon: const Icon(
-              CupertinoIcons.add,
+              PhosphorIconsBold.plus,
               color: Colors.black,
-              size: 24,
+              size: 28,
             ),
             onPressed: _openNewMessageScreen,
             padding: const EdgeInsets.symmetric(horizontal: 4),

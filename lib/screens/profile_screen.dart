@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:get/get.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -36,6 +37,7 @@ import 'user_profile_screen.dart';
 import 'post_detail_screen.dart';
 import 'guest_profile_screen.dart';
 import '../services/auth_service.dart';
+import '../widgets/empty_state.dart';
 
 // ========== ВКЛАДКА ПОСТОВ ==========
 class _PostsTabWidget extends StatefulWidget {
@@ -93,23 +95,13 @@ class _LikedTabWidgetState extends State<_LikedTabWidget> with AutomaticKeepAliv
     super.build(context);
     
     if (widget.likedPosts.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(Icons.favorite_border, size: 80, color: Colors.grey),
-              const SizedBox(height: 16),
-              const Text("No liked posts yet", style: TextStyle(fontSize: 16, color: Colors.grey, fontWeight: FontWeight.w500)),
-              const SizedBox(height: 8),
-              const Text("Posts you like will appear here", style: TextStyle(fontSize: 14, color: Colors.grey), textAlign: TextAlign.center),
-            ],
-          ),
-        ),
+      return const EmptyState(
+        icon: PhosphorIconsBold.heart,
+        title: 'No liked posts yet',
+        subtitle: 'Posts you like will appear here',
       );
     }
-    
+
     return ProfilePostsGrid(
       userId: 'liked_temp',
       postController: Get.find<PostController>(),
@@ -143,23 +135,13 @@ class _SavedTabWidgetState extends State<_SavedTabWidget> with AutomaticKeepAliv
     super.build(context);
     
     if (widget.savedPosts.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(Icons.bookmark_border, size: 80, color: Colors.grey),
-              const SizedBox(height: 16),
-              const Text("No saved posts yet", style: TextStyle(fontSize: 16, color: Colors.grey, fontWeight: FontWeight.w500)),
-              const SizedBox(height: 8),
-              const Text("Save posts to view them later", style: TextStyle(fontSize: 14, color: Colors.grey), textAlign: TextAlign.center),
-            ],
-          ),
-        ),
+      return const EmptyState(
+        icon: PhosphorIconsBold.bookmarkSimple,
+        title: 'No saved posts yet',
+        subtitle: 'Save posts to view them later',
       );
     }
-    
+
     return ProfilePostsGrid(
       userId: 'saved_temp',
       postController: Get.find<PostController>(),
@@ -866,7 +848,7 @@ class _ProfileScreenState extends State<ProfileScreen>
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           const Icon(
-            Icons.wifi_off_rounded,
+            PhosphorIconsBold.wifiSlash,
             size: 64,
             color: Colors.grey,
           ),
@@ -926,7 +908,6 @@ class _ProfileScreenState extends State<ProfileScreen>
                   style: const TextStyle(
                     fontSize: 14, 
                     color: Colors.black,
-                    letterSpacing: -0.2,
                   )
                 ),
                 const SizedBox(height: 6),
@@ -955,7 +936,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                 }
               },
               behavior: HitTestBehavior.opaque,
-              child: const Icon(Icons.edit, size: 18, color: Colors.grey),
+              child: const Icon(PhosphorIconsBold.pencilSimple, size: 18, color: Colors.grey),
             ),
           ),
         ],
@@ -992,7 +973,7 @@ class _ProfileScreenState extends State<ProfileScreen>
         if (location.isNotEmpty)
           Row(
             children: [
-              const Icon(Icons.location_on, size: 14, color: Colors.grey),
+              const Icon(PhosphorIconsFill.mapPin, size: 14, color: Colors.grey),
               const SizedBox(width: 4),
               Text(
                 location, 
@@ -1060,13 +1041,13 @@ class _ProfileScreenState extends State<ProfileScreen>
                       width: 96, 
                       height: 96, 
                       color: Colors.grey[200],
-                      child: const Icon(Icons.person, size: 48, color: Colors.grey),
+                      child: const Icon(PhosphorIconsFill.user, size: 48, color: Colors.grey),
                     ),
                     errorWidget: (context, url, error) => Container(
                       width: 96,
                       height: 96,
                       color: Colors.grey[200],
-                      child: const Icon(Icons.person, size: 48, color: Colors.grey),
+                      child: const Icon(PhosphorIconsFill.user, size: 48, color: Colors.grey),
                     ),
                   ),
                 ),
@@ -1080,7 +1061,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                       borderRadius: BorderRadius.circular(20),
                       border: Border.all(color: Colors.white, width: 2),
                     ),
-                    child: const Icon(Icons.camera_alt, size: 18, color: Colors.white),
+                    child: const Icon(PhosphorIconsFill.camera, size: 18, color: Colors.white),
                   ),
                 ),
               ],
@@ -1120,7 +1101,6 @@ class _ProfileScreenState extends State<ProfileScreen>
               fontSize: 18,
               fontWeight: FontWeight.w700,
               color: Colors.black,
-              letterSpacing: -0.3,
               height: 0.9,
             ),
           ),
@@ -1131,7 +1111,6 @@ class _ProfileScreenState extends State<ProfileScreen>
               fontSize: 12,
               fontWeight: FontWeight.w400,
               color: Colors.black87,
-              letterSpacing: -0.3,
               height: 0.95,
             ),
           ),
@@ -1240,7 +1219,7 @@ class _ProfileScreenState extends State<ProfileScreen>
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: const [
-                  Icon(Icons.verified, size: 14, color: Colors.black),
+                  Icon(PhosphorIconsFill.sealCheck, size: 14, color: Colors.black),
                   SizedBox(width: 4),
                   Text(
                     'Verified',
@@ -1263,7 +1242,7 @@ class _ProfileScreenState extends State<ProfileScreen>
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: const [
-                  Icon(Icons.lock, size: 14, color: Colors.grey),
+                  Icon(PhosphorIconsFill.lock, size: 14, color: Colors.grey),
                   SizedBox(width: 4),
                   Text(
                     'Private',
@@ -1344,7 +1323,7 @@ class _ProfileScreenState extends State<ProfileScreen>
             hoverColor: Colors.transparent,
           ),
           child: IconButton(
-            icon: const Icon(Icons.arrow_back, color: Colors.black),
+            icon: const Icon(PhosphorIconsBold.arrowLeft, color: Colors.black),
             onPressed: () => Get.back(),
             splashRadius: 1,
             splashColor: Colors.transparent,
@@ -1370,7 +1349,7 @@ class _ProfileScreenState extends State<ProfileScreen>
             ),
           ),
           ListTile(
-            leading: const Icon(Icons.person_outline, color: Colors.black, size: 24),
+            leading: const Icon(PhosphorIconsBold.user, color: Colors.black, size: 24),
             title: const Text(
               "Edit Profile",
               style: TextStyle(
@@ -1378,11 +1357,11 @@ class _ProfileScreenState extends State<ProfileScreen>
                 fontSize: 16,
               ),
             ),
-            trailing: const Icon(Icons.chevron_right, color: Colors.black),
+            trailing: const Icon(PhosphorIconsBold.caretRight, color: Colors.black),
             onTap: _openEditProfile,
           ),
           ListTile(
-            leading: const Icon(Icons.shield_outlined, color: Colors.black, size: 24),
+            leading: const Icon(PhosphorIconsBold.shieldCheck, color: Colors.black, size: 24),
             title: const Text(
               "Privacy",
               style: TextStyle(
@@ -1390,11 +1369,11 @@ class _ProfileScreenState extends State<ProfileScreen>
                 fontSize: 16,
               ),
             ),
-            trailing: const Icon(Icons.chevron_right, color: Colors.black),
+            trailing: const Icon(PhosphorIconsBold.caretRight, color: Colors.black),
             onTap: () => Get.to(() => const PrivacySettingsScreen()),
           ),
           ListTile(
-            leading: const Icon(Icons.lock_outline, color: Colors.black, size: 24),
+            leading: const Icon(PhosphorIconsBold.lockKey, color: Colors.black, size: 24),
             title: const Text(
               "Security",
               style: TextStyle(
@@ -1402,7 +1381,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                 fontSize: 16,
               ),
             ),
-            trailing: const Icon(Icons.chevron_right, color: Colors.black),
+            trailing: const Icon(PhosphorIconsBold.caretRight, color: Colors.black),
             onTap: () => Get.to(() => const SecuritySettingsScreen()),
           ),
         ],
@@ -1478,7 +1457,6 @@ class _ProfileScreenState extends State<ProfileScreen>
                     color: Colors.black,
                     fontWeight: FontWeight.w600,
                     fontSize: 22,
-                    letterSpacing: -0.3,
                   ),
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -1605,21 +1583,21 @@ class _TabBarDelegate extends SliverPersistentHeaderDelegate {
         tabs: [
           Tab(
             child: Icon(
-              Icons.grid_on,
+              tabController.index == 0 ? PhosphorIconsFill.squaresFour : PhosphorIconsBold.squaresFour,
               color: tabController.index == 0 ? Colors.black : Colors.grey,
               size: 24,
             ),
           ),
           Tab(
             child: Icon(
-              Icons.favorite_border,
+              tabController.index == 1 ? PhosphorIconsFill.heart : PhosphorIconsBold.heart,
               color: tabController.index == 1 ? Colors.black : Colors.grey,
               size: 24,
             ),
           ),
           Tab(
             child: Icon(
-              Icons.bookmark_border,
+              tabController.index == 2 ? PhosphorIconsFill.bookmarkSimple : PhosphorIconsBold.bookmarkSimple,
               color: tabController.index == 2 ? Colors.black : Colors.grey,
               size: 24,
             ),

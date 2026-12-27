@@ -16,7 +16,7 @@ import 'package:visibility_detector/visibility_detector.dart';
 import 'package:phosphor_icons/phosphor_icons.dart';
 import 'firebase_options.dart';
 import 'package:cupertino_native_better/cupertino_native_better.dart'
-    show CNTabBar, CNTabBarItem, CNSymbol, CNTabBarRouteObserver;
+    show CNTabBar, CNTabBarItem, CNSymbol, CNIconFit, CNTabBarRouteObserver;
 
 // Screens
 import 'screens/feed_screen.dart';
@@ -133,14 +133,8 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // iOS: null = настоящий системный SF (с правильным трекингом)
-    // Android: Inter (подключите в pubspec.yaml), web: системный стек
-    String? fontFamily;
-    if (kIsWeb) {
-      fontFamily = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    } else if (defaultTargetPlatform == TargetPlatform.android) {
-      fontFamily = 'Inter';
-    }
+    // Один шрифт на всех платформах (файлы в assets/fonts, см. pubspec.yaml)
+    const String fontFamily = 'Onest';
 
     return GetMaterialApp(
       debugShowCheckedModeBanner: false,
@@ -173,8 +167,8 @@ class MyApp extends StatelessWidget {
           ),
         );
       },
-      theme: _buildLightTheme(fontFamily),
-      darkTheme: _buildDarkTheme(fontFamily),
+      theme: _fixTracking(_buildLightTheme(fontFamily)),
+      darkTheme: _fixTracking(_buildDarkTheme(fontFamily)),
       themeMode: ThemeMode.light,
       home: const AuthWrapper(),
       getPages: [
@@ -245,6 +239,32 @@ class MyApp extends StatelessWidget {
     );
   }
 
+  // Убираем разрядку Material 3 (она рассчитана на Roboto)
+  ThemeData _fixTracking(ThemeData theme) {
+    final t = theme.textTheme;
+    TextStyle? fix(TextStyle? style) => style?.copyWith(letterSpacing: 0);
+
+    return theme.copyWith(
+      textTheme: t.copyWith(
+        displayLarge: fix(t.displayLarge),
+        displayMedium: fix(t.displayMedium),
+        displaySmall: fix(t.displaySmall),
+        headlineLarge: fix(t.headlineLarge),
+        headlineMedium: fix(t.headlineMedium),
+        headlineSmall: fix(t.headlineSmall),
+        titleLarge: fix(t.titleLarge),
+        titleMedium: fix(t.titleMedium),
+        titleSmall: fix(t.titleSmall),
+        bodyLarge: fix(t.bodyLarge),
+        bodyMedium: fix(t.bodyMedium),
+        bodySmall: fix(t.bodySmall),
+        labelLarge: fix(t.labelLarge),
+        labelMedium: fix(t.labelMedium),
+        labelSmall: fix(t.labelSmall),
+      ),
+    );
+  }
+
   ThemeData _buildLightTheme(String? fontFamily) {
     return ThemeData(
       fontFamily: fontFamily,
@@ -273,7 +293,7 @@ class MyApp extends StatelessWidget {
         backgroundColor: Colors.white,
         elevation: 0,
         iconTheme: IconThemeData(color: Colors.black),
-        titleTextStyle: TextStyle(color: Colors.black, fontSize: 20, fontWeight: FontWeight.w700),
+        titleTextStyle: TextStyle(fontFamily: 'Onest', color: Colors.black, fontSize: 20, fontWeight: FontWeight.w700),
       ),
       textTheme: const TextTheme(
         bodyLarge: TextStyle(color: Colors.black, fontSize: 16, fontWeight: FontWeight.w500, height: 1.4),
@@ -296,13 +316,13 @@ class MyApp extends StatelessWidget {
           foregroundColor: Colors.white,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           elevation: 0,
-          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
+          textStyle: const TextStyle(fontFamily: 'Onest', fontWeight: FontWeight.w600, fontSize: 16),
         ),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
           foregroundColor: Colors.black,
-          textStyle: const TextStyle(fontWeight: FontWeight.w500, fontSize: 14),
+          textStyle: const TextStyle(fontFamily: 'Onest', fontWeight: FontWeight.w500, fontSize: 14),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
@@ -355,7 +375,7 @@ class MyApp extends StatelessWidget {
         backgroundColor: Colors.black,
         elevation: 0,
         iconTheme: IconThemeData(color: Colors.white),
-        titleTextStyle: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w700),
+        titleTextStyle: TextStyle(fontFamily: 'Onest', color: Colors.white, fontSize: 20, fontWeight: FontWeight.w700),
       ),
       textTheme: const TextTheme(
         bodyLarge: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w500, height: 1.4),
@@ -378,13 +398,13 @@ class MyApp extends StatelessWidget {
           foregroundColor: Colors.black,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           elevation: 0,
-          textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
+          textStyle: const TextStyle(fontFamily: 'Onest', fontWeight: FontWeight.w600, fontSize: 16),
         ),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
           foregroundColor: Colors.white,
-          textStyle: const TextStyle(fontWeight: FontWeight.w500, fontSize: 14),
+          textStyle: const TextStyle(fontFamily: 'Onest', fontWeight: FontWeight.w500, fontSize: 14),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
@@ -510,6 +530,10 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+
+    if (_useNativeGlass) {
+      _precacheNativeIcons();
+    }
 
     _authController = Get.find<AuthController>();
     _profileController = Get.find<ProfileController>();
@@ -700,6 +724,58 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
   }
 
   // ============================================================
+  // 🍎 Пункты нативной панели: те же иконки Phosphor, что и на Android.
+  // Контур у обычной иконки, заливка у активной. Иконки рисуются в картинки
+  // (customIcon), поэтому размер задаёт iconSize, а не система.
+  // ============================================================
+  List<CNTabBarItem> _nativeTabItems({int? selected}) {
+    final int sel = selected ?? _selectedIndex;
+    IconData pick(int index, IconData outline, IconData fill) =>
+        sel == index ? fill : outline;
+
+    return [
+      CNTabBarItem(
+        customIcon: pick(0, _NavIcons.homeOutline, _NavIcons.homeFill),
+        customIconFit: CNIconFit.emBox,
+        semanticLabel: 'Home',
+      ),
+      CNTabBarItem(
+        customIcon: pick(1, _NavIcons.searchOutline, _NavIcons.searchFill),
+        customIconFit: CNIconFit.emBox,
+        semanticLabel: 'Search',
+      ),
+      CNTabBarItem(
+        customIcon: _NavIcons.plus,
+        customIconFit: CNIconFit.emBox,
+        semanticLabel: 'Create',
+        onPressed: () => _onItemTapped(2),
+      ),
+      CNTabBarItem(
+        customIcon: pick(3, _NavIcons.chatOutline, _NavIcons.chatFill),
+        customIconFit: CNIconFit.emBox,
+        semanticLabel: 'Messages',
+      ),
+      CNTabBarItem(
+        customIcon: pick(4, _NavIcons.userOutline, _NavIcons.userFill),
+        customIconFit: CNIconFit.emBox,
+        semanticLabel: 'Profile',
+      ),
+    ];
+  }
+
+  /// Готовим картинки иконок заранее, чтобы при первом показе панели
+  /// не было мигания запасной версией
+  Future<void> _precacheNativeIcons() async {
+    try {
+      for (final int i in const [-1, 0, 1, 3, 4]) {
+        await CNTabBar.precacheIcons(_nativeTabItems(selected: i), iconSize: _iconSize);
+      }
+    } catch (e) {
+      print('⚠️ [NAV] precacheIcons failed: $e');
+    }
+  }
+
+  // ============================================================
   // 🍎 НАТИВНОЕ СТЕКЛО iOS 26 (5 иконок в одной панели)
   // «+» в середине это пункт-действие (onPressed): он открывает экран загрузки
   // и никогда не становится выбранным.
@@ -710,29 +786,7 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
     final bool isDark = _isDarkTab;
 
     final Widget bar = CNTabBar(
-      items: [
-        const CNTabBarItem(
-          icon: CNSymbol('house.fill'),
-          semanticLabel: 'Home',
-        ),
-        const CNTabBarItem(
-          icon: CNSymbol('magnifyingglass'),
-          semanticLabel: 'Search',
-        ),
-        CNTabBarItem(
-          icon: const CNSymbol('plus'),
-          semanticLabel: 'Create',
-          onPressed: () => _onItemTapped(2),
-        ),
-        const CNTabBarItem(
-          icon: CNSymbol('bubble.left.fill'),
-          semanticLabel: 'Messages',
-        ),
-        const CNTabBarItem(
-          icon: CNSymbol('person.fill'),
-          semanticLabel: 'Profile',
-        ),
-      ],
+      items: _nativeTabItems(),
       currentIndex: _selectedIndex, // 0, 1, 3 или 4 (индекс «+» никогда не выбирается)
       onTap: _onItemTapped,
       iconSize: _iconSize,

@@ -3,7 +3,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:flutter/cupertino.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
+import 'empty_state.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:get/get.dart';
@@ -518,7 +519,7 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
             child: Column(
               children: [
                 Container(
-                  margin: const EdgeInsets.symmetric(vertical: 12),
+                  margin: const EdgeInsets.only(top: 10, bottom: 12),
                   width: 40,
                   height: 4,
                   decoration: BoxDecoration(
@@ -527,26 +528,22 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
                   ),
                 ),
 
+                const Text(
+                  'Comments',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Colors.black),
+                ),
+                const SizedBox(height: 12),
+                const Divider(height: 1, thickness: 1, color: Color(0xFFF2F2F7)),
+
                 Expanded(
                   child: StreamBuilder<QuerySnapshot>(
                     stream: _commentsStream,
                     builder: (context, snapshot) {
                       if (snapshot.hasError) {
-                        return Center(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(Icons.error_outline, color: Colors.grey[400], size: 48),
-                              const SizedBox(height: 12),
-                              Text(
-                                'Failed to load comments',
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  color: Colors.grey[600],
-                                ),
-                              ),
-                            ],
-                          ),
+                        return const EmptyState(
+                          icon: PhosphorIconsBold.warningCircle,
+                          title: 'Something went wrong',
+                          subtitle: 'Failed to load comments',
                         );
                       }
 
@@ -557,30 +554,10 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
                       final comments = snapshot.data!.docs;
 
                       if (comments.isEmpty) {
-                        return Center(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(CupertinoIcons.chat_bubble, color: Colors.grey[300], size: 56),
-                              const SizedBox(height: 16),
-                              Text(
-                                'No comments yet',
-                                style: TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w500,
-                                  color: Colors.grey[600],
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                'Be the first to comment',
-                                style: TextStyle(
-                                  fontSize: 15,
-                                  color: Colors.grey[500],
-                                ),
-                              ),
-                            ],
-                          ),
+                        return const EmptyState(
+                          icon: PhosphorIconsBold.chatCircle,
+                          title: 'No comments yet',
+                          subtitle: 'Be the first to comment',
                         );
                       }
 
@@ -598,6 +575,7 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
 
                       return ListView.builder(
                         controller: scrollController,
+                        padding: const EdgeInsets.symmetric(vertical: 6),
                         itemCount: rootComments.length,
                         itemBuilder: (context, index) {
                           return _buildCommentTile(rootComments[index], comments);
@@ -609,76 +587,72 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
 
                 if (_replyingToUserId != null)
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    color: Colors.grey[100],
+                    margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+                    padding: const EdgeInsets.fromLTRB(14, 10, 12, 10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF2F2F7),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                     child: Row(
                       children: [
-                        Icon(Icons.reply, size: 16, color: Colors.grey[600]),
-                        const SizedBox(width: 6),
+                        const Icon(PhosphorIconsBold.arrowBendUpLeft, size: 16, color: Color(0xFF8E8E93)),
+                        const SizedBox(width: 8),
                         Expanded(
                           child: Text(
                             'Replying to @$_replyingToUsername',
-                            style: const TextStyle(
-                              fontSize: 14,
-                              color: Colors.black,
-                              fontWeight: FontWeight.w500,
-                            ),
+                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: Colors.black),
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        IconButton(
-                          onPressed: _cancelReply,
-                          icon: Icon(Icons.close, size: 18, color: Colors.grey[600]),
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(),
-                          splashRadius: 20,
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: _cancelReply,
+                          child: const Icon(PhosphorIconsBold.x, size: 16, color: Color(0xFF8E8E93)),
                         ),
                       ],
                     ),
                   ),
 
                 Container(
-                  padding: EdgeInsets.only(
-                    left: 16,
-                    right: 8,
-                    top: 8,
-                    bottom: bottomPadding > 0 ? bottomPadding : 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    border: Border(
-                      top: BorderSide(color: Colors.grey[200]!),
-                    ),
-                  ),
+                  color: Colors.white,
+                  padding: EdgeInsets.fromLTRB(12, 8, 12, keyboardOpen ? bottomPadding + 8 : 8),
                   child: SafeArea(
                     top: false,
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
                         Expanded(
-                          child: TextField(
-                            controller: _controller,
-                            focusNode: _focusNode,
-                            maxLines: null,
-                            keyboardType: TextInputType.multiline,
-                            textCapitalization: TextCapitalization.sentences,
-                            decoration: InputDecoration(
-                              hintText: _replyingToUserId != null
-                                  ? 'Reply to @$_replyingToUsername...'
-                                  : 'Add a comment...',
-                              hintStyle: TextStyle(
-                                fontSize: 15,
-                                color: Colors.grey[400],
+                          child: Container(
+                            constraints: const BoxConstraints(minHeight: 44),
+                            alignment: Alignment.center,
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF2F2F7),
+                              borderRadius: BorderRadius.circular(22),
+                            ),
+                            child: TextField(
+                              controller: _controller,
+                              focusNode: _focusNode,
+                              minLines: 1,
+                              maxLines: 4,
+                              keyboardType: TextInputType.multiline,
+                              textCapitalization: TextCapitalization.sentences,
+                              cursorColor: Colors.black,
+                              decoration: InputDecoration(
+                                hintText: _replyingToUserId != null
+                                    ? 'Reply to @$_replyingToUsername...'
+                                    : 'Add a comment...',
+                                hintStyle: const TextStyle(fontSize: 15, color: Color(0xFF8E8E93)),
+                                filled: false,
+                                border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
+                                contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                                isDense: true,
                               ),
-                              border: InputBorder.none,
-                              contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                              isDense: true,
+                              style: const TextStyle(fontSize: 15, color: Colors.black),
+                              onSubmitted: (_) => _addComment(),
                             ),
-                            style: const TextStyle(
-                              fontSize: 15,
-                              color: Colors.black87,
-                            ),
-                            onSubmitted: (_) => _addComment(),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -687,16 +661,22 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
                           valueListenable: _controller,
                           builder: (context, value, _) {
                             final bool canSend = value.text.trim().isNotEmpty && !_isSending;
-                            return IconButton(
-                              onPressed: canSend ? _addComment : null,
-                              icon: Icon(
-                                Icons.send,
-                                color: canSend ? Colors.black : Colors.grey[400],
-                                size: 24,
+                            return GestureDetector(
+                              onTap: canSend ? _addComment : null,
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 180),
+                                width: 44,
+                                height: 44,
+                                decoration: BoxDecoration(
+                                  color: canSend ? Colors.black : const Color(0xFFF2F2F7),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: Icon(
+                                  PhosphorIconsBold.arrowUp,
+                                  size: 20,
+                                  color: canSend ? Colors.white : const Color(0xFF8E8E93),
+                                ),
                               ),
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(),
-                              splashRadius: 24,
                             );
                           },
                         ),
@@ -717,7 +697,8 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
   // Данные пользователя берём из кэша, а пока его нет, из самого комментария.
   // Никаких FutureBuilder и IntrinsicHeight на каждый комментарий.
   // ============================================================
-  Widget _buildCommentTile(DocumentSnapshot commentDoc, List<DocumentSnapshot> allComments) {
+  Widget _buildCommentTile(DocumentSnapshot commentDoc, List<DocumentSnapshot> allComments,
+      {bool isReply = false}) {
     final comment = commentDoc.data() as Map<String, dynamic>;
     final currentUser = FirebaseAuth.instance.currentUser;
     final commentId = commentDoc.id;
@@ -746,18 +727,21 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
             ? cachedUser['avatarUrl']!
             : (comment['userAvatar']?.toString() ?? '');
 
+    final double avatarSize = isReply ? 28 : 38;
+
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          // вложенность только на один уровень, чтобы текст не сжимался
+          padding: EdgeInsets.fromLTRB(isReply ? 66 : 16, 10, 12, 10),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               GestureDetector(
                 onTap: () => _navigateToProfile(userId),
                 child: Container(
-                  width: 40,
-                  height: 40,
+                  width: avatarSize,
+                  height: avatarSize,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     color: Colors.grey[200],
@@ -770,7 +754,7 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
                         : null,
                   ),
                   child: currentAvatar.isEmpty
-                      ? Icon(Icons.person, color: Colors.grey[400], size: 22)
+                      ? Icon(PhosphorIconsFill.user, color: Colors.grey[400], size: avatarSize / 2)
                       : null,
                 ),
               ),
@@ -811,7 +795,7 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
                     Text(
                       comment['text'] ?? '',
                       style: TextStyle(
-                        fontSize: 16,
+                        fontSize: 15,
                         color: Colors.grey[900],
                         fontWeight: FontWeight.w400,
                         height: 1.4,
@@ -826,7 +810,6 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
                           style: TextStyle(
                             fontSize: 12,
                             color: Colors.grey[500],
-                            fontStyle: FontStyle.italic,
                           ),
                         ),
                       ),
@@ -866,9 +849,9 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
-                          isLiked ? Icons.favorite : Icons.favorite_border,
-                          color: isLiked ? Colors.black : Colors.grey[400],
-                          size: 22,
+                          isLiked ? PhosphorIconsFill.heart : PhosphorIconsBold.heart,
+                          color: isLiked ? const Color(0xFFFF3B30) : Colors.grey[400],
+                          size: 18,
                         ),
                         if ((comment['likes'] ?? 0) > 0)
                           Padding(
@@ -876,7 +859,7 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
                             child: Text(
                               '${comment['likes']}',
                               style: TextStyle(
-                                fontSize: 13,
+                                fontSize: 12,
                                 fontWeight: FontWeight.w600,
                                 color: isLiked ? Colors.black : Colors.grey[600],
                               ),
@@ -895,7 +878,7 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
           Column(
             children: [
               Padding(
-                padding: const EdgeInsets.only(left: 52, right: 16, bottom: 4),
+                padding: const EdgeInsets.only(left: 66, right: 16, bottom: 6),
                 child: GestureDetector(
                   onTap: () => _toggleReplies(commentId),
                   child: Row(
@@ -920,7 +903,7 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
               ),
 
               if (isExpanded)
-                ...replies.map((replyDoc) => _buildCommentTile(replyDoc, allComments)),
+                ...replies.map((replyDoc) => _buildCommentTile(replyDoc, allComments, isReply: true)),
             ],
           ),
       ],

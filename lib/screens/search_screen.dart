@@ -19,6 +19,7 @@ import '../services/algolia_service.dart';
 import '../extensions/safe_extensions.dart';
 import '../models/post_tag.dart';
 import '../widgets/post_tags_overlay.dart';
+import '../widgets/empty_state.dart';
 
 // Цвет фона поисковой строки (светло-серый). Подкрутите под себя.
 const Color _searchBarColor = Color(0xFFEFEFF2);
@@ -690,32 +691,12 @@ class _SearchScreenState extends State<SearchScreen>
             ),
           )
         else
-          SliverFillRemaining(
+          const SliverFillRemaining(
             hasScrollBody: false,
-            child: Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(PhosphorIconsRegular.magnifyingGlass, size: 80, color: Colors.grey[300]),
-                  const SizedBox(height: 20),
-                  const Text(
-                    "No recent searches",
-                    style: TextStyle(
-                      color: Colors.grey,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    "Your search history will appear here",
-                    style: TextStyle(
-                      color: Colors.grey,
-                      fontSize: 14,
-                    ),
-                  ),
-                ],
-              ),
+            child: EmptyState(
+              icon: PhosphorIconsBold.magnifyingGlass,
+              title: 'No recent searches',
+              subtitle: 'Your search history will appear here',
             ),
           ),
       ],
@@ -749,23 +730,10 @@ class _SearchScreenState extends State<SearchScreen>
   // ============================================================
   Widget _buildUserSearchResults() {
     if (_users.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(PhosphorIconsRegular.users, size: 80, color: Colors.grey[300]),
-            const SizedBox(height: 20),
-            Text(
-              "No users found for '$_debouncedSearchQuery'",
-              style: TextStyle(color: Colors.grey[600], fontSize: 18, fontWeight: FontWeight.w500),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              "Try a different search term",
-              style: TextStyle(color: Colors.grey[500], fontSize: 14),
-            ),
-          ],
-        ),
+      return EmptyState(
+        icon: PhosphorIconsBold.users,
+        title: "No users found for '$_debouncedSearchQuery'",
+        subtitle: 'Try a different search term',
       );
     }
 
@@ -845,25 +813,12 @@ class _SearchScreenState extends State<SearchScreen>
 
   Widget _buildPostsSearchResults() {
     if (_posts.isEmpty) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(PhosphorIconsRegular.gridFour, size: 80, color: Colors.grey[300]),
-            const SizedBox(height: 20),
-            Text(
-              _debouncedSearchQuery.startsWith('#')
-                  ? "No posts with #${_debouncedSearchQuery.replaceAll('#', '')}"
-                  : "No posts found for '$_debouncedSearchQuery'",
-              style: TextStyle(color: Colors.grey[600], fontSize: 18, fontWeight: FontWeight.w500),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              "Try a different search term",
-              style: TextStyle(color: Colors.grey[500], fontSize: 14),
-            ),
-          ],
-        ),
+      return EmptyState(
+        icon: PhosphorIconsBold.gridFour,
+        title: _debouncedSearchQuery.startsWith('#')
+            ? "No posts with #${_debouncedSearchQuery.replaceAll('#', '')}"
+            : "No posts found for '$_debouncedSearchQuery'",
+        subtitle: 'Try a different search term',
       );
     }
 
@@ -986,37 +941,16 @@ class _SearchScreenState extends State<SearchScreen>
   }
 
   Widget _buildErrorState() {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Icon(PhosphorIconsRegular.warningCircle, size: 80, color: Colors.red),
-          const SizedBox(height: 20),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 40),
-            child: Text(
-              _errorMessage ?? 'An error occurred',
-              style: const TextStyle(color: Colors.grey, fontSize: 16),
-              textAlign: TextAlign.center,
-            ),
-          ),
-          const SizedBox(height: 20),
-          ElevatedButton(
-            onPressed: () {
-              if (_debouncedSearchQuery.isNotEmpty) {
-                _performSearch(_debouncedSearchQuery);
-              }
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.black,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-            ),
-            child: const Text('Try Again'),
-          ),
-        ],
-      ),
+    return EmptyState(
+      icon: PhosphorIconsBold.warningCircle,
+      title: 'Something went wrong',
+      subtitle: _errorMessage ?? 'An error occurred',
+      buttonText: 'Try Again',
+      onPressed: () {
+        if (_debouncedSearchQuery.isNotEmpty) {
+          _performSearch(_debouncedSearchQuery);
+        }
+      },
     );
   }
 }

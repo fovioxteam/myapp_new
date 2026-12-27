@@ -282,20 +282,6 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
     _animateVideoTo(_targetScale, _targetOffset, fromScale: fromScale, fromOffset: fromOffset);
   }
 
-  /// Кнопка справа: по кругу Auto → 25% → 50% → 75% → Full → Auto
-  void _cycleLevel() {
-    int index = 0;
-    double bestDist = double.infinity;
-    for (int i = 0; i < _sizeLevels.length; i++) {
-      final d = (_sizeLevels[i] - _sizeLevel).abs();
-      if (d < bestDist) {
-        bestDist = d;
-        index = i;
-      }
-    }
-    _selectLevel(_sizeLevels[(index + 1) % _sizeLevels.length]);
-  }
-
   /// Не даём сдвинуть видео так, чтобы появились пустые края
   Offset _clampOffset(Offset o, double scale) {
     final double mx = _maxPanX(scale);
@@ -383,7 +369,9 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
 
   void _toggleFitMode() {
     if (_isVideo) {
-      _cycleLevel();
+      // Как раньше: кнопка переключает Auto и Full.
+      // Промежуточные размеры выбираются ступеньками внизу или щипком.
+      _selectLevel(_sizeLevel >= 0.99 ? 0.0 : 1.0);
       return;
     }
 
@@ -886,7 +874,7 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Размер: Auto / 25% / 50% / 75% / Full
+                // Auto ⇄ Full (промежуточные размеры: ступеньки внизу или щипок)
                 _buildRightIcon(
                   icon: _fitIcon,
                   label: _fitLabel,

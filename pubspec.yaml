@@ -2,7 +2,7 @@ name: myapp_new
 description: A new Flutter project
 publish_to: 'none'
 
-version: 1.1.11
+version: 1.1.12
 
 environment:
   sdk: ">=3.0.0 <4.0.0"
@@ -123,17 +123,17 @@ flutter:
     - assets/splash/
     - assets/logo/
 
-  # Android font (Inter). Uncomment ONLY after you put the files into assets/fonts/
-  # fonts:
-  #   - family: Inter
-  #     fonts:
-  #       - asset: assets/fonts/Inter-Regular.ttf
-  #       - asset: assets/fonts/Inter-Medium.ttf
-  #         weight: 500
-  #       - asset: assets/fonts/Inter-SemiBold.ttf
-  #         weight: 600
-  #       - asset: assets/fonts/Inter-Bold.ttf
-  #         weight: 700
+  fonts:
+    - family: Onest
+      fonts:
+        - asset: assets/fonts/Onest-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Onest-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Onest-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Onest-Bold.ttf
+          weight: 700
 
 # ========== APP ICON ==========
 flutter_launcher_icons:

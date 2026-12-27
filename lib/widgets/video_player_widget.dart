@@ -72,6 +72,12 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
   double _viewW = 0;
   double _viewH = 0;
 
+  // Размер обложки: по нему видео раскладывается с самого первого кадра,
+  // ещё до загрузки (у обложки те же пропорции, что у видео)
+  Size? _thumbSize;
+  ImageStream? _thumbStream;
+  ImageStreamListener? _thumbListener;
+
   late final AnimationController _backCtrl;
   Tween<double> _zoomTween = Tween<double>(begin: 1.0, end: 1.0);
   Tween<Offset> _offsetTween = Tween<Offset>(begin: Offset.zero, end: Offset.zero);
@@ -101,12 +107,17 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
         });
       });
 
+    _resolveThumbSize();
     _initVideo();
   }
 
   @override
   void didUpdateWidget(VideoPlayerWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
+
+    if (oldWidget.thumbnailUrl != widget.thumbnailUrl) {
+      _resolveThumbSize();
+    }
 
     // Другой пост или автор поменял размер: сбрасываем зум зрителя
     if (oldWidget.videoUrl != widget.videoUrl ||
@@ -296,9 +307,70 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
     _backCtrl.forward(from: 0);
   }
 
+  // ============================================================
+  // Размер обложки
+  // ============================================================
+  void _resolveThumbSize() {
+    _disposeThumbListener();
+    _thumbSize = null;
+
+    final url = widget.thumbnailUrl;
+    if (url == null || url.isEmpty) return;
+
+    final stream = CachedNetworkImageProvider(url).resolve(ImageConfiguration.empty);
+    late final ImageStreamListener listener;
+    listener = ImageStreamListener((ImageInfo info, bool _) {
+      final size = Size(info.image.width.toDouble(), info.image.height.toDouble());
+      info.dispose();
+      if (mounted) setState(() => _thumbSize = size);
+      stream.removeListener(listener);
+      if (identical(_thumbStream, stream)) {
+        _thumbStream = null;
+        _thumbListener = null;
+      }
+    }, onError: (Object _, StackTrace? __) {});
+
+    _thumbStream = stream;
+    _thumbListener = listener;
+    stream.addListener(listener);
+  }
+
+  void _disposeThumbListener() {
+    if (_thumbStream != null && _thumbListener != null) {
+      _thumbStream!.removeListener(_thumbListener!);
+    }
+    _thumbStream = null;
+    _thumbListener = null;
+  }
+
+  /// Размер содержимого: видео, когда оно готово, иначе обложка
+  Size? _contentSize(BoxConstraints constraints) {
+    if (_isInitialized && _controller != null) {
+      final videoSize = _controller!.value.size;
+      final videoAspectRatio = _controller!.value.aspectRatio;
+
+      var width = videoSize.width;
+      var height = videoSize.height;
+
+      // Если видео по метаданным альбомное (aspectRatio > 1),
+      // но контейнер вертикальный (высота > ширина), меняем размеры местами,
+      // чтобы исключить горизонтальное сплющивание.
+      final bool isContainerPortrait = constraints.maxHeight > constraints.maxWidth;
+      final bool isVideoReportedLandscape = videoAspectRatio > 1;
+      if (isVideoReportedLandscape && isContainerPortrait) {
+        width = videoSize.height;
+        height = videoSize.width;
+      }
+
+      if (width > 0 && height > 0) return Size(width, height);
+    }
+    return _thumbSize;
+  }
+
   @override
   void dispose() {
     print('🗑️ [VIDEO] Disposing widget state');
+    _disposeThumbListener();
     _backCtrl.dispose();
     _disposeAndReset();
     super.dispose();
@@ -333,82 +405,62 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
           alignment: Alignment.center,
           fit: StackFit.expand,
           children: [
-            // 1. Превью / Обложка (пока видео не готово), из кэша
-            if (widget.thumbnailUrl != null && !_isInitialized)
-              CachedNetworkImage(
-                imageUrl: widget.thumbnailUrl!,
-                fit: _baseLevel > 0.5 ? BoxFit.cover : BoxFit.contain,
-                fadeInDuration: Duration.zero,
-                fadeOutDuration: Duration.zero,
-                errorWidget: (_, __, ___) => const SizedBox.shrink(),
-              ),
+            // 1+2. Обложка и видео в ОДНОЙ раскладке. Размер и положение,
+            // которые выбрал автор, видны уже с первого кадра, а когда видео
+            // загрузится, оно встаёт ровно на место обложки, без прыжка.
+            Positioned.fill(
+              child: ClipRect(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final Size? contentSize = _contentSize(constraints);
+                    if (contentSize == null) return const SizedBox.shrink();
 
-            // 2. Видеоплеер с защитой от переворота размеров
-            if (_isInitialized && _controller != null)
-              Positioned.fill(
-                child: ClipRect(
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final videoSize = _controller!.value.size;
-                      final videoAspectRatio = _controller!.value.aspectRatio;
+                    final double width = contentSize.width;
+                    final double height = contentSize.height;
+                    final double cw = constraints.maxWidth;
+                    final double ch = constraints.maxHeight;
 
-                      var width = videoSize.width;
-                      var height = videoSize.height;
+                    // Размер в формате Auto и во сколько раз его нужно
+                    // увеличить, чтобы заполнить экран (Full)
+                    final double sContain = math.min(cw / width, ch / height);
+                    final double sCover = math.max(cw / width, ch / height);
+                    final double dispW = width * sContain;
+                    final double dispH = height * sContain;
+                    final double maxZoom =
+                        sContain > 0 ? math.max(1.0, sCover / sContain) : 1.0;
 
-                      // Если видео по метаданным альбомное (aspectRatio > 1),
-                      // но контейнер вертикальный (высота > ширина), меняем размеры местами,
-                      // чтобы исключить горизонтальное сплющивание.
-                      final bool isContainerPortrait =
-                          constraints.maxHeight > constraints.maxWidth;
-                      final bool isVideoReportedLandscape = videoAspectRatio > 1;
+                    _viewW = cw;
+                    _viewH = ch;
 
-                      if (isVideoReportedLandscape && isContainerPortrait) {
-                        width = videoSize.height;
-                        height = videoSize.width;
-                      }
+                    // Базовое положение от автора: пропорциональный размер
+                    // между Auto и Full и сдвиг кадра без пустых краёв
+                    final double baseScale = 1.0 + _baseLevel * (maxZoom - 1.0);
+                    final double maxPanX = math.max(0.0, (dispW * baseScale - cw) / 2);
+                    final double maxPanY = math.max(0.0, (dispH * baseScale - ch) / 2);
+                    final Offset baseOffset = Offset(
+                      widget.panX.clamp(-1.0, 1.0).toDouble() * maxPanX,
+                      widget.panY.clamp(-1.0, 1.0).toDouble() * maxPanY,
+                    );
 
-                      final double cw = constraints.maxWidth;
-                      final double ch = constraints.maxHeight;
-
-                      // Размер видео в формате Auto и во сколько раз его нужно
-                      // увеличить, чтобы оно заполнило экран (Full)
-                      double dispW = cw;
-                      double dispH = ch;
-                      double maxZoom = 1.0;
-                      if (width > 0 && height > 0) {
-                        final double sContain = math.min(cw / width, ch / height);
-                        final double sCover = math.max(cw / width, ch / height);
-                        dispW = width * sContain;
-                        dispH = height * sContain;
-                        maxZoom = sContain > 0 ? math.max(1.0, sCover / sContain) : 1.0;
-                      }
-
-                      _viewW = cw;
-                      _viewH = ch;
-
-                      // Базовое положение от автора: пропорциональный размер
-                      // между Auto и Full и сдвиг кадра, который не оставляет
-                      // пустых краёв
-                      final double baseScale = 1.0 + _baseLevel * (maxZoom - 1.0);
-                      final double maxPanX = math.max(0.0, (dispW * baseScale - cw) / 2);
-                      final double maxPanY = math.max(0.0, (dispH * baseScale - ch) / 2);
-                      final Offset baseOffset = Offset(
-                        widget.panX.clamp(-1.0, 1.0).toDouble() * maxPanX,
-                        widget.panY.clamp(-1.0, 1.0).toDouble() * maxPanY,
-                      );
-
-                      final Widget content = Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          // Обложка под видео (чтобы не мигало), масштабируется вместе с ним
-                          if (widget.thumbnailUrl != null)
-                            CachedNetworkImage(
-                              imageUrl: widget.thumbnailUrl!,
-                              fit: BoxFit.contain,
-                              fadeInDuration: Duration.zero,
-                              fadeOutDuration: Duration.zero,
-                              errorWidget: (_, __, ___) => const SizedBox.shrink(),
+                    final Widget content = Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (widget.thumbnailUrl != null)
+                          FittedBox(
+                            fit: BoxFit.contain,
+                            child: SizedBox(
+                              width: width,
+                              height: height,
+                              child: CachedNetworkImage(
+                                imageUrl: widget.thumbnailUrl!,
+                                fit: BoxFit.contain,
+                                fadeInDuration: Duration.zero,
+                                fadeOutDuration: Duration.zero,
+                                errorWidget: (_, __, ___) => const SizedBox.shrink(),
+                              ),
                             ),
+                          ),
+                        if (_isInitialized && _controller != null)
                           FittedBox(
                             fit: BoxFit.contain,
                             child: SizedBox(
@@ -417,24 +469,24 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
                               child: VideoPlayer(_controller!),
                             ),
                           ),
-                        ],
-                      );
+                      ],
+                    );
 
-                      // Внешний слой: временный зум зрителя (возвращается назад).
-                      // Внутренний слой: размер, который выбрал автор.
-                      return Transform(
+                    // Внешний слой: временный зум зрителя (возвращается назад).
+                    // Внутренний слой: размер, который выбрал автор.
+                    return Transform(
+                      alignment: Alignment.center,
+                      transform: _matrix(_pinchOffset, _pinchZoom),
+                      child: Transform(
                         alignment: Alignment.center,
-                        transform: _matrix(_pinchOffset, _pinchZoom),
-                        child: Transform(
-                          alignment: Alignment.center,
-                          transform: _matrix(baseOffset, baseScale),
-                          child: content,
-                        ),
-                      );
-                    },
-                  ),
+                        transform: _matrix(baseOffset, baseScale),
+                        child: content,
+                      ),
+                    );
+                  },
                 ),
               ),
+            ),
 
             // 3. Индикатор загрузки (крутится, пока не инициализировано)
             if (!_isInitialized)
