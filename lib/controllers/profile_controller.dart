@@ -12,6 +12,7 @@ import 'profile_base_controller.dart';
 import '../services/follow_service.dart';
 import '../controllers/post_controller.dart';
 import '../extensions/safe_extensions.dart';
+import '../screens/avatar_crop_screen.dart';
 
 class ProfileController extends ProfileBaseController {
   final FirebaseAuth _auth = FirebaseAuth.instance;
@@ -367,9 +368,10 @@ class ProfileController extends ProfileBaseController {
       
       final XFile? image = await _picker.pickImage(
         source: ImageSource.gallery,
-        imageQuality: 85,
-        maxWidth: 800,
-        maxHeight: 800,
+        // берём с запасом, чтобы после приближения фото не было мыльным
+        imageQuality: 95,
+        maxWidth: 2048,
+        maxHeight: 2048,
       );
       
       if (image == null) {
@@ -377,10 +379,18 @@ class ProfileController extends ProfileBaseController {
         return;
       }
       
+      // Круглая рамка: выбор области и зум пальцами
+      final File? file = await Get.to<File>(
+        () => AvatarCropScreen(imageFile: File(image.path)),
+        fullscreenDialog: true,
+      );
+      
+      // нажали Cancel (флаг _isChangingAvatar сбросится в finally)
+      if (file == null) return;
+      
       isLoading.value = true;
       
-      final file = File(image.path);
-      final fileName = 'profile_${currentUserId}_${DateTime.now().millisecondsSinceEpoch}.jpg';
+      final fileName = 'profile_${currentUserId}_${DateTime.now().millisecondsSinceEpoch}.png';
       final storageRef = _storage.ref().child('profile_images/$fileName');
       
       Get.snackbar('Uploading', 'Uploading profile picture...', duration: const Duration(seconds: 2));
@@ -388,7 +398,7 @@ class ProfileController extends ProfileBaseController {
       final uploadTask = storageRef.putFile(
         file,
         SettableMetadata(
-          contentType: 'image/jpeg',
+          contentType: 'image/png',
           customMetadata: {
             'uploadedBy': currentUserId,
             'uploadedAt': DateTime.now().toString(),
@@ -407,6 +417,8 @@ class ProfileController extends ProfileBaseController {
         'profileImageUrl': downloadUrl,
         'updatedAt': FieldValue.serverTimestamp(),
       });
+
+      await _auth.currentUser?.updatePhotoURL(downloadUrl);
 
       _postController.clearUserPostsCache(currentUserId);
       print('🗑️ Cleared post cache for user: $currentUserId');
@@ -543,6 +555,8 @@ class ProfileController extends ProfileBaseController {
             'updatedAt': FieldValue.serverTimestamp(),
           });
 
+      await currentUser.updatePhotoURL(newAvatarUrl);
+
       _postController.clearUserPostsCache(currentUser.uid);
       print('🗑️ Cleared post cache for user: ${currentUser.uid}');
 
@@ -676,6 +690,9 @@ class ProfileController extends ProfileBaseController {
           });
       print('✅ Firestore updated');
 
+      // имя в Firebase Auth хранится отдельно, его тоже надо обновить
+      await currentUser.updateDisplayName(newUsername);
+
       _postController.clearUserPostsCache(currentUser.uid);
       print('🗑️ Cleared post cache');
 
@@ -744,6 +761,12 @@ class ProfileController extends ProfileBaseController {
             'profileImageUrl': newAvatarUrl,
             'updatedAt': FieldValue.serverTimestamp(),
           });
+
+      // имя и фото в Firebase Auth хранятся отдельно, их тоже надо обновить
+      await currentUser.updateDisplayName(newUsername);
+      if (newAvatarUrl.isNotEmpty) {
+        await currentUser.updatePhotoURL(newAvatarUrl);
+      }
 
       _postController.clearUserPostsCache(currentUser.uid);
       print('🗑️ Cleared post cache');

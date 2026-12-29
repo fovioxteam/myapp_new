@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:get/get.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 import '../services/follow_service.dart';
 import '../controllers/new_message_controller.dart';
 
@@ -199,25 +200,93 @@ class _NewMessageScreenState extends State<NewMessageScreen> {
     );
   }
 
+  // 🔎 Та же поисковая строка, что на экране Messages
+  Widget _buildSearchBar() {
+    return Container(
+      height: 44,
+      decoration: BoxDecoration(
+        color: const Color(0xFFEFEFF2),
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: ValueListenableBuilder<TextEditingValue>(
+        valueListenable: _searchController,
+        builder: (context, value, _) {
+          return TextField(
+            controller: _searchController,
+            focusNode: _searchFocusNode,
+            onChanged: _controller.onSearchChanged,
+            textAlignVertical: TextAlignVertical.center,
+            cursorColor: Colors.black,
+            style: const TextStyle(color: Colors.black87, fontSize: 16),
+            decoration: InputDecoration(
+              hintText: 'Search',
+              hintStyle: const TextStyle(color: Colors.black45, fontSize: 16),
+              filled: false,
+              isDense: true,
+              prefixIcon: const Padding(
+                padding: EdgeInsets.only(left: 14, right: 8),
+                child: Icon(PhosphorIconsBold.magnifyingGlass, color: Colors.black45, size: 20),
+              ),
+              prefixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
+              suffixIcon: value.text.isNotEmpty
+                  ? GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        _searchController.clear();
+                        _controller.clearSearch();
+                      },
+                      child: const Padding(
+                        padding: EdgeInsets.only(left: 8, right: 14),
+                        child: Icon(PhosphorIconsFill.xCircle, color: Colors.black38, size: 18),
+                      ),
+                    )
+                  : null,
+              suffixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              disabledBorder: InputBorder.none,
+              errorBorder: InputBorder.none,
+              focusedErrorBorder: InputBorder.none,
+              contentPadding: const EdgeInsets.symmetric(vertical: 12),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  // Заглушки списка, пока грузятся пользователи
+  Widget _buildLoadingList() {
+    const color = Color(0xFFF2F2F7);
+    return ListView.builder(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      itemCount: 8,
+      itemBuilder: (context, index) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 12),
+        child: Row(
+          children: [
+            Container(
+              width: 50,
+              height: 50,
+              decoration: const BoxDecoration(color: color, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 16),
+            Container(width: 140, height: 14, color: color),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Obx(() {
-      // 🔥 ПОКАЗЫВАЕМ ЛОАДЕР ТОЛЬКО ПРИ ПЕРВОЙ ЗАГРУЗКЕ
-      if (_controller.isLoading.value && _controller.followingUsers.isEmpty) {
-        return Scaffold(
-          backgroundColor: Colors.white,
-          appBar: AppBar(
-            backgroundColor: Colors.white,
-            elevation: 0.5,
-            leading: IconButton(
-              icon: const Icon(Icons.arrow_back, color: Colors.black),
-              onPressed: () => Navigator.pop(context),
-            ),
-            title: const Text('New Message', style: TextStyle(color: Colors.black)),
-          ),
-          body: const Center(child: CircularProgressIndicator()),
-        );
-      }
+      final bool isFirstLoading =
+          _controller.isLoading.value && _controller.followingUsers.isEmpty;
+      // читаем здесь, чтобы Obx обновлял список при поиске
+      _controller.searchQuery.value;
+      final users = _controller.filteredUsers.toList();
       
       return Scaffold(
         backgroundColor: Colors.white,
@@ -259,39 +328,13 @@ class _NewMessageScreenState extends State<NewMessageScreen> {
             preferredSize: const Size.fromHeight(60),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: Container(
-                height: 44,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF2F2F7),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: TextField(
-                  controller: _searchController,
-                  focusNode: _searchFocusNode,
-                  onChanged: _controller.onSearchChanged,
-                  decoration: InputDecoration(
-                    hintText: 'Search...',
-                    hintStyle: const TextStyle(color: Color(0xFF8E8E93)),
-                    border: InputBorder.none,
-                    prefixIcon: const Icon(Icons.search, color: Color(0xFF8E8E93)),
-                    suffixIcon: _controller.searchQuery.value.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.clear, color: Color(0xFF8E8E93), size: 20),
-                            onPressed: () {
-                              _searchController.clear();
-                              _controller.clearSearch();
-                            },
-                          )
-                        : null,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                  ),
-                  style: const TextStyle(color: Colors.black, fontSize: 16),
-                ),
-              ),
+              child: _buildSearchBar(),
             ),
           ),
         ),
-        body: _controller.followingUsers.isEmpty
+        body: isFirstLoading
+            ? _buildLoadingList()
+            : _controller.followingUsers.isEmpty
             ? Center(
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -316,9 +359,9 @@ class _NewMessageScreenState extends State<NewMessageScreen> {
                 onRefresh: () => _controller.initializeNewMessage(widget.currentUserId),
                 child: ListView.builder(
                   padding: const EdgeInsets.symmetric(vertical: 8),
-                  itemCount: _controller.filteredUsers.length,
+                  itemCount: users.length,
                   itemBuilder: (context, index) {
-                    final user = _controller.filteredUsers[index];
+                    final user = users[index];
                     final isSelected = _controller.selectedUserIds.contains(user['id']);
                     
                     return Container(

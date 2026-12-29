@@ -7,6 +7,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:get/get.dart';
 import 'package:shimmer/shimmer.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../services/follow_service.dart';
 import 'user_profile_screen.dart';
@@ -247,6 +248,54 @@ class _FollowListScreenState extends State<FollowListScreen> {
     setState(() => _isRefreshing = false);
   }
 
+  // 🔎 Та же поисковая строка, что на экране Messages
+  Widget _buildSearchBar() {
+    return Container(
+      height: 44,
+      decoration: BoxDecoration(
+        color: const Color(0xFFEFEFF2),
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: TextField(
+        controller: _searchController,
+        focusNode: _searchFocusNode,
+        onChanged: _onSearchChanged,
+        textAlignVertical: TextAlignVertical.center,
+        cursorColor: Colors.black,
+        style: const TextStyle(color: Colors.black87, fontSize: 16),
+        decoration: InputDecoration(
+          hintText: 'Search',
+          hintStyle: const TextStyle(color: Colors.black45, fontSize: 16),
+          filled: false,
+          isDense: true,
+          prefixIcon: const Padding(
+            padding: EdgeInsets.only(left: 14, right: 8),
+            child: Icon(PhosphorIconsBold.magnifyingGlass, color: Colors.black45, size: 20),
+          ),
+          prefixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
+          suffixIcon: _searchController.text.isNotEmpty
+              ? GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _clearSearch,
+                  child: const Padding(
+                    padding: EdgeInsets.only(left: 8, right: 14),
+                    child: Icon(PhosphorIconsFill.xCircle, color: Colors.black38, size: 18),
+                  ),
+                )
+              : null,
+          suffixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
+          border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
+          disabledBorder: InputBorder.none,
+          errorBorder: InputBorder.none,
+          focusedErrorBorder: InputBorder.none,
+          contentPadding: const EdgeInsets.symmetric(vertical: 12),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final dpr = MediaQuery.devicePixelRatioOf(context);
@@ -261,31 +310,10 @@ class _FollowListScreenState extends State<FollowListScreen> {
           icon: const Icon(Icons.arrow_back, color: Colors.black),
           onPressed: () => Navigator.pop(context),
         ),
-        title: SizedBox(
-          height: 40,
-          child: TextField(
-            controller: _searchController,
-            focusNode: _searchFocusNode,
-            onChanged: _onSearchChanged,
-            style: const TextStyle(color: Colors.black87),
-            decoration: InputDecoration(
-              hintText:
-                  "Search ${widget.showFollowers ? 'followers' : 'following'}...",
-              prefixIcon: const Icon(Icons.search, color: Colors.black54),
-              suffixIcon: _searchQuery.isNotEmpty
-                  ? IconButton(
-                      icon: const Icon(Icons.clear),
-                      onPressed: _clearSearch,
-                    )
-                  : null,
-              filled: true,
-              fillColor: Colors.grey[100],
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-                borderSide: BorderSide.none,
-              ),
-            ),
-          ),
+        titleSpacing: 0,
+        title: Padding(
+          padding: const EdgeInsets.only(right: 16),
+          child: _buildSearchBar(),
         ),
       ),
       body: _isLoading && _allUsers.isEmpty

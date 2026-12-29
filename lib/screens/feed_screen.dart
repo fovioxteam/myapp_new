@@ -146,7 +146,9 @@ class _FeedScreenState extends State<FeedScreen>
         });
       }
       
-      if (currentPage < _forYouPostIds.length && _forYouPostIds.length != oldCount) {
+      // Только если список стал короче: при подгрузке новых постов
+      // jumpToPage обрывал бы свайп на середине
+      if (currentPage < _forYouPostIds.length && _forYouPostIds.length < oldCount) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (_forYouPageController.hasClients) {
             _forYouPageController.jumpToPage(currentPage);
@@ -252,11 +254,13 @@ class _FeedScreenState extends State<FeedScreen>
     setState(() => _isLoading = true);
 
     try {
-      await Future.wait([
-        _postController.loadFeedPosts(refresh: true),
-        _loadUserLikes(),
-        _loadUserSaves(),
-      ]);
+      // ⚡ Лайки и сохранённые грузятся параллельно и не задерживают
+      // предзагрузку и вкладку Following
+      unawaited(Future.wait([_loadUserLikes(), _loadUserSaves()]).then((_) {
+        if (mounted) setState(() {});
+      }));
+
+      await _postController.loadFeedPosts(refresh: true);
       if (mounted) setState(() => _isLoading = false);
       
       // ⚡ Отдельный _preloadFeedVideos() убран: видео предзагружает
@@ -606,6 +610,7 @@ class _FeedScreenState extends State<FeedScreen>
     return PageView.builder(
       controller: _forYouPageController,
       scrollDirection: Axis.vertical,
+      physics: const FastPageScrollPhysics(),
       itemCount: _forYouPostIds.length,
       allowImplicitScrolling: true,
       onPageChanged: _handleForYouPageChanged,
@@ -651,6 +656,7 @@ class _FeedScreenState extends State<FeedScreen>
     return PageView.builder(
       controller: _followingPageController,
       scrollDirection: Axis.vertical,
+      physics: const FastPageScrollPhysics(),
       itemCount: _followingPostIds.length + (_hasMoreFollowing ? 1 : 0),
       allowImplicitScrolling: true,
       onPageChanged: _handleFollowingPageChanged,
@@ -760,13 +766,13 @@ class _FeedScreenState extends State<FeedScreen>
                     labelColor: Colors.white,
                     unselectedLabelColor: Colors.white.withOpacity(0.7),
                     indicator: UnderlineTabIndicator(
-                      borderSide: const BorderSide(color: Colors.white, width: 1.0),
+                      borderSide: const BorderSide(color: Colors.white, width: 2.0),
                       insets: const EdgeInsets.symmetric(horizontal: 16),
                     ),
                     indicatorSize: TabBarIndicatorSize.label,
                     dividerColor: Colors.transparent,
-                    labelStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                    unselectedLabelStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                    labelStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+                    unselectedLabelStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
                     tabs: const [
                       Tab(text: "For You"),
                       Tab(text: "Following"),
@@ -780,4 +786,25 @@ class _FeedScreenState extends State<FeedScreen>
       ),
     );
   }
+}
+
+// ============================================================
+// ⚡ БЫСТРЫЙ СВАЙП, КАК В TIKTOK
+// Жёсткость пружины, которая доводит пост после свайпа.
+// Стандарт Flutter = 100. Больше = быстрее.
+// ratio 1.1 = без отскока.
+// ============================================================
+class FastPageScrollPhysics extends ScrollPhysics {
+  const FastPageScrollPhysics({super.parent});
+
+  @override
+  FastPageScrollPhysics applyTo(ScrollPhysics? ancestor) =>
+      FastPageScrollPhysics(parent: buildParent(ancestor));
+
+  @override
+  SpringDescription get spring => SpringDescription.withDampingRatio(
+        mass: 0.5,
+        stiffness: 300,
+        ratio: 1.1,
+      );
 }

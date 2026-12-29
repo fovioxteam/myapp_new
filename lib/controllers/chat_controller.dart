@@ -8,7 +8,6 @@ import 'package:flutter/material.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import '../services/cache_service.dart';
 import '../services/unread_service.dart';
-import '../services/push_notifications_service.dart';
 import '../extensions/safe_extensions.dart';
 
 class ChatController extends GetxController {
@@ -512,23 +511,9 @@ class ChatController extends GetxController {
       
       print('✅ Message sent: $messageId');
       
-      final otherUserDoc = await _firestore.collection('users').doc(otherUserId.value).get();
-      final otherUserData = otherUserDoc.data() ?? {};
-      final otherUserFcmToken = otherUserData['fcmToken'];
-      
-      if (otherUserFcmToken != null && otherUserFcmToken.isNotEmpty) {
-        await PushNotificationsService().sendPushNotification(
-          userId: otherUserId.value,
-          title: currentUser.displayName ?? 'User',
-          body: text.length > 100 ? text.substring(0, 100) + '...' : text,
-          type: 'message',
-          senderId: currentUser.uid,
-          senderName: currentUser.displayName ?? 'User',
-          chatId: chatId.value,
-        );
-        print('📤 Push notification sent to ${otherUserId.value}');
-      }
-      
+      // Пуш о новом сообщении отправляет сервер (Cloud Function),
+      // поэтому из приложения его не шлём: иначе приходит два уведомления.
+
       Future.delayed(const Duration(milliseconds: 500), () {
         if (newMessageIds.contains(tempId)) {
           newMessageIds.remove(tempId);

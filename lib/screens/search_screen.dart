@@ -607,7 +607,7 @@ class _SearchScreenState extends State<SearchScreen>
         SliverToBoxAdapter(
           child: _searchHistory.isNotEmpty
               ? Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
@@ -615,8 +615,8 @@ class _SearchScreenState extends State<SearchScreen>
                         "Recent Searches",
                         style: TextStyle(
                           color: Colors.black87,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                       GestureDetector(
@@ -625,8 +625,8 @@ class _SearchScreenState extends State<SearchScreen>
                           "Clear all",
                           style: TextStyle(
                             color: Colors.black87,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ),
@@ -652,23 +652,28 @@ class _SearchScreenState extends State<SearchScreen>
                     _removeFromSearchHistory(query);
                   },
                   child: ListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 0),
-                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+                    minLeadingWidth: 42,
+                    horizontalTitleGap: 12,
                     leading: Container(
-                      width: 32,
-                      height: 32,
+                      width: 42,
+                      height: 42,
                       decoration: BoxDecoration(
                         color: Colors.grey[100],
                         shape: BoxShape.circle,
                       ),
-                      child: const Icon(PhosphorIconsBold.clockCounterClockwise, color: Colors.black54, size: 16),
+                      child: const Icon(PhosphorIconsBold.clockCounterClockwise, color: Colors.black54, size: 20),
                     ),
                     title: Text(
                       query,
-                      style: const TextStyle(color: Colors.black87, fontSize: 14),
+                      style: const TextStyle(
+                        color: Colors.black87,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                     trailing: IconButton(
-                      icon: const Icon(PhosphorIconsBold.x, color: Colors.black54, size: 16),
+                      icon: const Icon(PhosphorIconsBold.x, color: Colors.black54, size: 18),
                       onPressed: () {
                         _removeFromSearchHistory(query);
                       },

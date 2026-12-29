@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:intl/intl.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 
 class ChatMessageWidget extends StatelessWidget {
   final Map<String, dynamic> message;
@@ -25,36 +23,8 @@ class ChatMessageWidget extends StatelessWidget {
     this.onReplyTap,
   });
 
-  String _formatTime(dynamic timestamp) {
-    if (timestamp == null) return '';
-    
-    DateTime dateTime;
-    if (timestamp is Timestamp) {
-      dateTime = timestamp.toDate();
-    } else if (timestamp is DateTime) {
-      dateTime = timestamp;
-    } else {
-      return '';
-    }
-
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final messageDate = DateTime(dateTime.year, dateTime.month, dateTime.day);
-
-    if (messageDate == today) {
-      return DateFormat('HH:mm').format(dateTime);
-    } else if (messageDate == today.subtract(const Duration(days: 1))) {
-      return 'Yesterday ${DateFormat('HH:mm').format(dateTime)}';
-    } else if (now.difference(dateTime).inDays < 7) {
-      return DateFormat('EEE HH:mm').format(dateTime);
-    } else {
-      return DateFormat('dd.MM.yy HH:mm').format(dateTime);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    final timeString = _formatTime(message['createdAt'] ?? message['timestamp']);
     final isEdited = message['edited'] == true;
     final messageType = message['type'] ?? 'text';
     final replyTo = message['replyTo'] as Map<String, dynamic>?;
@@ -234,13 +204,15 @@ class ChatMessageWidget extends StatelessWidget {
                         ),
                       ),
                     
-                    if (timeString.isNotEmpty)
+                    // время показывается по центру чата (chat_screen.dart),
+                    // здесь остаётся только пометка об изменении
+                    if (isEdited)
                       Padding(
-                        padding: const EdgeInsets.only(top: 6), // 🔥 УВЕЛИЧЕНО с 4 до 6
+                        padding: const EdgeInsets.only(top: 4),
                         child: Text(
-                          timeString + (isEdited ? ' • edited' : ''),
+                          'edited',
                           style: TextStyle(
-                            fontSize: 11, // 🔥 УВЕЛИЧЕНО с 10 до 11 (как в Telegram)
+                            fontSize: 11,
                             color: isMe ? Colors.white70 : Colors.grey[500],
                           ),
                         ),

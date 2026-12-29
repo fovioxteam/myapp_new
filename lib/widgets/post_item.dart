@@ -130,15 +130,13 @@ class _PostItemState extends State<PostItem>
   late AnimationController _saveIconController;
   late AnimationController _followAnimationController;
 
-  late Animation<double> _heartScaleAnimation;
-  late Animation<double> _heartOpacityAnimation;
-  late Animation<double> _heartVerticalAnimation;
-  late Animation<double> _heartRotationAnimation;
-
   late Animation<double> _likeIconScale;
   late Animation<double> _saveIconScale;
 
   bool _showHeartAnimation = false;
+  // куда летит сердце (центр кнопки лайка)
+  Offset? _heartTarget;
+  final GlobalKey _likeButtonKey = GlobalKey();
   bool _isFollowing = false;
   bool _followButtonAnimating = false;
   bool _isToggling = false;
@@ -215,6 +213,16 @@ class _PostItemState extends State<PostItem>
     
     if (_didCallPostVisible && widget.onPostHidden != null) {
       widget.onPostHidden!.call();
+    }
+    // пролистнули, пока сердце летело: лайк всё равно ставим
+    if (_showHeartAnimation && !_postController.isPostLiked(_postId)) {
+      // после dispose, чтобы не обновлять экран во время его разборки
+      final String id = _postId;
+      final String ownerId = widget.post['userId']?.toString() ?? '';
+      Future.microtask(() async {
+        await _postController.toggleLike(id);
+        await _sendLikeNotification(id, ownerId);
+      });
     }
     disposeActions();
     _followSubscription?.cancel();
@@ -316,25 +324,7 @@ class _PostItemState extends State<PostItem>
   }
 
   void _initAnimations() {
-    _heartAnimationController = AnimationController(vsync: this, duration: const Duration(milliseconds: 700));
-    _heartScaleAnimation = TweenSequence<double>([
-      TweenSequenceItem(tween: Tween(begin: 0.0, end: 1.5), weight: 35),
-      TweenSequenceItem(tween: Tween(begin: 1.5, end: 0.9), weight: 30),
-      TweenSequenceItem(tween: Tween(begin: 0.9, end: 1.1), weight: 35),
-    ]).animate(CurvedAnimation(parent: _heartAnimationController, curve: Curves.easeOut));
-
-    _heartOpacityAnimation = TweenSequence<double>([
-      TweenSequenceItem(tween: Tween(begin: 0.0, end: 1.0), weight: 20),
-      TweenSequenceItem(tween: Tween(begin: 1.0, end: 0.9), weight: 50),
-      TweenSequenceItem(tween: Tween(begin: 0.9, end: 0.0), weight: 30),
-    ]).animate(CurvedAnimation(parent: _heartAnimationController, curve: Curves.easeInOut));
-
-    _heartVerticalAnimation = Tween<double>(begin: 0, end: -80).animate(CurvedAnimation(parent: _heartAnimationController, curve: Curves.easeOutCubic));
-    _heartRotationAnimation = Tween<double>(begin: -0.1, end: 0.1).animate(CurvedAnimation(parent: _heartAnimationController, curve: Curves.easeInOut));
-
-    _heartAnimationController.addStatusListener((status) {
-      if (status == AnimationStatus.completed) _heartAnimationController.reset();
-    });
+    _heartAnimationController = AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
 
     _likeIconController = AnimationController(vsync: this, duration: const Duration(milliseconds: 80));
     _likeIconScale = Tween<double>(begin: 1.0, end: 1.2).animate(CurvedAnimation(parent: _likeIconController, curve: Curves.easeOut));
@@ -611,20 +601,94 @@ class _PostItemState extends State<PostItem>
 
   void _handleDoubleTap() {
     if (!mounted) return;
-    final postId = widget.post['id']?.toString() ?? '';
-    final isLiked = _postController.isPostLiked(postId);
-    if (isLiked || _isLongPressInProgress) return;
+    if (_postId.isEmpty || _isLongPressInProgress || _showHeartAnimation) return;
+    if (_postController.isPostLiked(_postId)) return;
+
+    // гость: сразу просим войти, без анимации
+    if (!AuthService.instance.isLoggedIn) {
+      _toggleLike();
+      return;
+    }
+
     HapticFeedback.lightImpact();
     _startLikeAnimation();
-    _toggleLike();
   }
 
+  // Сердце появляется под пальцем, летит к кнопке лайка,
+  // и только после этого лайк загорается
   void _startLikeAnimation() {
-    if (!mounted) return;
-    _safeSetState(() => _showHeartAnimation = true);
-    _heartAnimationController.forward(from: 0.0).then((_) {
-      _safeSetState(() => _showHeartAnimation = false);
+    if (!mounted || _tapPosition == null) {
+      _toggleLike();
+      return;
+    }
+
+    final itemBox = context.findRenderObject() as RenderBox?;
+    final likeBox = _likeButtonKey.currentContext?.findRenderObject() as RenderBox?;
+    if (itemBox == null || likeBox == null) {
+      _toggleLike();
+      return;
+    }
+
+    setState(() {
+      _heartTarget = itemBox.globalToLocal(
+        likeBox.localToGlobal(likeBox.size.center(Offset.zero)),
+      );
+      _showHeartAnimation = true;
     });
+
+    _heartAnimationController.forward(from: 0.0).then((_) {
+      if (!mounted) return;
+      setState(() => _showHeartAnimation = false);
+      // пока летело, могли нажать на кнопку: тогда не снимаем лайк
+      if (!_postController.isPostLiked(_postId)) _toggleLike();
+    });
+  }
+
+  Widget _buildFlyingHeart() {
+    const double size = 100; // размер сердца при появлении
+    const double endScale = 36 / size; // = размер иконки лайка
+
+    return Positioned(
+      left: 0,
+      top: 0,
+      child: IgnorePointer(
+        child: AnimatedBuilder(
+          animation: _heartAnimationController,
+          builder: (context, child) {
+            final double t = _heartAnimationController.value;
+            final Offset start = _tapPosition!;
+            final Offset end = _heartTarget!;
+
+            Offset position = start;
+            double scale;
+
+            if (t < 0.25) {
+              // появление
+              scale = 1.15 * Curves.easeOut.transform(t / 0.25);
+            } else if (t < 0.35) {
+              // лёгкая "посадка"
+              scale = 1.15 - 0.15 * Curves.easeInOut.transform((t - 0.25) / 0.10);
+            } else if (t < 0.50) {
+              // пауза
+              scale = 1.0;
+            } else {
+              // полёт по дуге к кнопке с уменьшением
+              final double p = Curves.easeInOutCubic.transform((t - 0.50) / 0.50);
+              final Offset control = Offset((start.dx + end.dx) / 2, math.min(start.dy, end.dy) - 60);
+              final double q = 1 - p;
+              position = start * (q * q) + control * (2 * q * p) + end * (p * p);
+              scale = 1.0 + (endScale - 1.0) * p;
+            }
+
+            return Transform.translate(
+              offset: position - const Offset(size / 2, size / 2),
+              child: Transform.scale(scale: scale, child: child),
+            );
+          },
+          child: const Icon(_FeedIcons.heartFill, color: Color(0xFFFF2D55), size: size),
+        ),
+      ),
+    );
   }
 
   String _getTimeAgo(DateTime date) {
@@ -712,7 +776,7 @@ class _PostItemState extends State<PostItem>
         if (_isLongPressInProgress) return;
         final box = context.findRenderObject() as RenderBox?;
         if (box != null) {
-          _safeSetState(() => _tapPosition = box.globalToLocal(details.globalPosition));
+          _tapPosition = box.globalToLocal(details.globalPosition);
         }
       },
       onDoubleTap: _handleDoubleTap,
@@ -733,29 +797,7 @@ class _PostItemState extends State<PostItem>
                 ],
               ),
             ),
-            if (_showHeartAnimation && _tapPosition != null && !_isLongPressInProgress)
-              Positioned(
-                left: _tapPosition!.dx - 55,
-                top: _tapPosition!.dy - 55,
-                child: IgnorePointer(
-                  ignoring: true,
-                  child: AnimatedBuilder(
-                    animation: _heartAnimationController,
-                    builder: (context, child) {
-                      return Transform.translate(
-                        offset: Offset(0, _heartVerticalAnimation.value),
-                        child: Transform.rotate(
-                          angle: _heartRotationAnimation.value,
-                          child: Opacity(
-                            opacity: _heartOpacityAnimation.value,
-                            child: Transform.scale(scale: _heartScaleAnimation.value, child: const Icon(_FeedIcons.heartFill, color: Color(0xFFFF2D55), size: 100)),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ),
+            if (_showHeartAnimation) _buildFlyingHeart(),
           ],
         ),
       ),
@@ -780,7 +822,7 @@ class _PostItemState extends State<PostItem>
       onDoubleTapDown: (details) {
         if (_isLongPressInProgress) return;
         final box = context.findRenderObject() as RenderBox?;
-        if (box != null) _safeSetState(() => _tapPosition = box.globalToLocal(details.globalPosition));
+        if (box != null) _tapPosition = box.globalToLocal(details.globalPosition);
       },
       onDoubleTap: _handleDoubleTap,
       onTap: () {
@@ -812,29 +854,6 @@ class _PostItemState extends State<PostItem>
                 bottom: bottomPadding + 10, left: 0, right: 0,
                 child: IgnorePointer(ignoring: true, child: _buildTikTokIndicators()),
               ),
-            if (_showHeartAnimation && _tapPosition != null && !_isLongPressInProgress)
-              Positioned(
-                left: _tapPosition!.dx - 55,
-                top: _tapPosition!.dy - 55,
-                child: IgnorePointer(
-                  ignoring: true,
-                  child: AnimatedBuilder(
-                    animation: _heartAnimationController,
-                    builder: (context, child) {
-                      return Transform.translate(
-                        offset: Offset(0, _heartVerticalAnimation.value),
-                        child: Transform.rotate(
-                          angle: _heartRotationAnimation.value,
-                          child: Opacity(
-                            opacity: _heartOpacityAnimation.value,
-                            child: Transform.scale(scale: _heartScaleAnimation.value, child: const Icon(_FeedIcons.heartFill, color: Color(0xFFFF2D55), size: 100)),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ),
             Padding(
               padding: EdgeInsets.only(left: 16, right: 16, bottom: bottomPadding),
               child: Stack(
@@ -844,6 +863,7 @@ class _PostItemState extends State<PostItem>
                 ],
               ),
             ),
+            if (_showHeartAnimation) _buildFlyingHeart(),
           ],
         ),
       ),
@@ -1204,6 +1224,7 @@ class _PostItemState extends State<PostItem>
     required int count,
     Animation<double>? scaleAnimation,
     double iconSize = 34,
+    Key? iconKey,
   }) {
     Widget button = GestureDetector(
       onTap: () {
@@ -1211,6 +1232,7 @@ class _PostItemState extends State<PostItem>
         onTap();
       },
       child: SizedBox(
+        key: iconKey,
         width: 42,
         child: Icon(icon, color: Colors.white, size: iconSize, shadows: const [Shadow(color: Colors.black38, blurRadius: 6)]),
       ),
@@ -1241,7 +1263,7 @@ class _PostItemState extends State<PostItem>
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            _buildActionButton(onTap: _toggleLike, icon: isLiked ? _FeedIcons.heartFill : _FeedIcons.heartOutline, count: (freshPost['likes'] ?? 0) as int, scaleAnimation: _likeIconScale, iconSize: 36),
+            _buildActionButton(iconKey: _likeButtonKey, onTap: _toggleLike, icon: isLiked ? _FeedIcons.heartFill : _FeedIcons.heartOutline, count: (freshPost['likes'] ?? 0) as int, scaleAnimation: _likeIconScale, iconSize: 36),
             const SizedBox(height: 18),
             _buildActionButton(onTap: _showCommentsSheet, icon: _FeedIcons.comment, count: (freshPost['comments'] ?? 0) as int, iconSize: 32),
             const SizedBox(height: 18),

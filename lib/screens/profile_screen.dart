@@ -1455,8 +1455,8 @@ class _ProfileScreenState extends State<ProfileScreen>
                   controller.username.value,
                   style: const TextStyle(
                     color: Colors.black,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 20,
                   ),
                   overflow: TextOverflow.ellipsis,
                 ),

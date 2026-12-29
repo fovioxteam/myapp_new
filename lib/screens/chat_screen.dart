@@ -881,6 +881,67 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
     });
   }
 
+  // ============================================================
+  // 🕒 ВРЕМЯ ПО ЦЕНТРУ, КАК В СОЦСЕТЯХ
+  // Показываем только перед первым сообщением дня
+  // или после перерыва в переписке от часа.
+  // ============================================================
+  DateTime _messageTime(Map<String, dynamic> message) {
+    final value = message['createdAt'];
+    if (value is Timestamp) return value.toDate();
+    if (value is DateTime) return value;
+    // сообщение только что отправлено, сервер ещё не проставил время
+    return DateTime.tryParse(message['_localCreatedAt']?.toString() ?? '') ??
+        DateTime.now();
+  }
+
+  bool _needsTimeHeader(List<Map<String, dynamic>> messages, int index) {
+    // список перевёрнут: index + 1 это более старое сообщение
+    if (index == messages.length - 1) return true;
+    final current = _messageTime(messages[index]);
+    final previous = _messageTime(messages[index + 1]);
+    return !DateUtils.isSameDay(current, previous) ||
+        current.difference(previous).inMinutes >= 60;
+  }
+
+  String _formatTimeHeader(DateTime date) {
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+    final now = DateTime.now();
+    final time = '${date.hour.toString().padLeft(2, '0')}:'
+        '${date.minute.toString().padLeft(2, '0')}';
+    // считаем по календарным дням (UTC, чтобы перевод часов не мешал)
+    final days = DateTime.utc(now.year, now.month, now.day)
+        .difference(DateTime.utc(date.year, date.month, date.day))
+        .inDays;
+
+    if (days <= 0) return 'Today $time';
+    if (days == 1) return 'Yesterday $time';
+    if (days < 7) return '${weekdays[date.weekday - 1]} $time';
+    final year = date.year == now.year ? '' : ' ${date.year}';
+    return '${date.day} ${months[date.month - 1]}$year, $time';
+  }
+
+  Widget _buildTimeHeader(DateTime date) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 14),
+      child: Center(
+        child: Text(
+          _formatTimeHeader(date),
+          style: const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+            color: Color(0xFF8E8E93),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildMessagesListView() {
     final messages = _chatController.messages.toList();
     
@@ -945,9 +1006,17 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
           
           return RepaintBoundary(
             key: _messageKeys[messageId],
-            child: Opacity(
-              opacity: _isSelectionMode && !isSelected ? 0.3 : 1.0,
-              child: messageWidget,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_needsTimeHeader(messages, index))
+                  _buildTimeHeader(_messageTime(message)),
+                Opacity(
+                  opacity: _isSelectionMode && !isSelected ? 0.3 : 1.0,
+                  child: messageWidget,
+                ),
+              ],
             ),
           );
         },

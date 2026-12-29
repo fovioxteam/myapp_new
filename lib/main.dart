@@ -728,19 +728,17 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
   // Контур у обычной иконки, заливка у активной. Иконки рисуются в картинки
   // (customIcon), поэтому размер задаёт iconSize, а не система.
   // ============================================================
-  List<CNTabBarItem> _nativeTabItems({int? selected}) {
-    final int sel = selected ?? _selectedIndex;
-    IconData pick(int index, IconData outline, IconData fill) =>
-        sel == index ? fill : outline;
-
+  List<CNTabBarItem> _nativeTabItems() {
     return [
       CNTabBarItem(
-        customIcon: pick(0, _NavIcons.homeOutline, _NavIcons.homeFill),
+        customIcon: _NavIcons.homeOutline,
+        activeCustomIcon: _NavIcons.homeFill,
         customIconFit: CNIconFit.emBox,
         semanticLabel: 'Home',
       ),
       CNTabBarItem(
-        customIcon: pick(1, _NavIcons.searchOutline, _NavIcons.searchFill),
+        customIcon: _NavIcons.searchOutline,
+        activeCustomIcon: _NavIcons.searchFill,
         customIconFit: CNIconFit.emBox,
         semanticLabel: 'Search',
       ),
@@ -751,12 +749,14 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
         onPressed: () => _onItemTapped(2),
       ),
       CNTabBarItem(
-        customIcon: pick(3, _NavIcons.chatOutline, _NavIcons.chatFill),
+        customIcon: _NavIcons.chatOutline,
+        activeCustomIcon: _NavIcons.chatFill,
         customIconFit: CNIconFit.emBox,
         semanticLabel: 'Messages',
       ),
       CNTabBarItem(
-        customIcon: pick(4, _NavIcons.userOutline, _NavIcons.userFill),
+        customIcon: _NavIcons.userOutline,
+        activeCustomIcon: _NavIcons.userFill,
         customIconFit: CNIconFit.emBox,
         semanticLabel: 'Profile',
       ),
@@ -767,9 +767,7 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
   /// не было мигания запасной версией
   Future<void> _precacheNativeIcons() async {
     try {
-      for (final int i in const [-1, 0, 1, 3, 4]) {
-        await CNTabBar.precacheIcons(_nativeTabItems(selected: i), iconSize: _iconSize);
-      }
+      await CNTabBar.precacheIcons(_nativeTabItems(), iconSize: _iconSize);
     } catch (e) {
       print('⚠️ [NAV] precacheIcons failed: $e');
     }
@@ -791,6 +789,9 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver, SingleTi
       onTap: _onItemTapped,
       iconSize: _iconSize,
       tint: isDark ? Colors.white : Colors.black,
+      // не прятать панель на время переходов между страницами,
+      // чтобы после закрытия поста она не появлялась с задержкой
+      autoHideOnPageTransition: false,
     );
 
     // Светлое или тёмное стекло под текущую вкладку

@@ -137,9 +137,9 @@ class _MessagesScreenState extends State<MessagesScreen> {
         return Container(
           padding: const EdgeInsets.all(8),
           child: const Icon(
-            PhosphorIconsBold.bell,
+            CupertinoIcons.bell,
             color: Colors.black,
-            size: 28,
+            size: 24,
           ),
         );
       }
@@ -150,14 +150,14 @@ class _MessagesScreenState extends State<MessagesScreen> {
           Container(
             padding: const EdgeInsets.all(8),
             child: const Icon(
-              PhosphorIconsBold.bell,
+              CupertinoIcons.bell,
               color: Colors.black,
-              size: 28,
+              size: 24,
             ),
           ),
           Positioned(
-            right: 6,
-            top: 6,
+            right: 7,
+            top: 7,
             child: Container(
               width: 10,
               height: 10,
@@ -838,9 +838,9 @@ class _MessagesScreenState extends State<MessagesScreen> {
           ),
           IconButton(
             icon: const Icon(
-              PhosphorIconsBold.plus,
+              CupertinoIcons.add,
               color: Colors.black,
-              size: 28,
+              size: 24,
             ),
             onPressed: _openNewMessageScreen,
             padding: const EdgeInsets.symmetric(horizontal: 4),

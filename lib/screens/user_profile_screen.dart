@@ -16,6 +16,7 @@ import 'follow_list_screen.dart';
 import '../widgets/post_item.dart';
 import '../widgets/profile_posts_grid.dart';
 import '../widgets/user_name_with_badge.dart'; // ← ДОБАВЛЕНО
+import '../widgets/avatar_preview.dart'; // увеличение аватарки по зажатию
 import '../controllers/other_profile_controller.dart';
 import '../controllers/post_controller.dart';
 import '../services/follow_service.dart';
@@ -58,6 +59,10 @@ class _UserProfileScreenState extends State<UserProfileScreen>
   bool _isOpeningChat = false;
 
   final ScrollController _scrollController = ScrollController();
+
+  // предпросмотр аватарки по зажатию
+  final AvatarPreview _avatarPreview = AvatarPreview();
+  final GlobalKey _avatarKey = GlobalKey();
 
   @override
   void initState() {
@@ -109,6 +114,7 @@ class _UserProfileScreenState extends State<UserProfileScreen>
       MyApp.routeObserver.unsubscribe(this);
     } catch (e) {}
     
+    _avatarPreview.dispose(); // убираем оверлей, если экран закрылся
     _tabController.dispose();
     _followStatusListener?.cancel();
     _scrollController.dispose();
@@ -445,8 +451,8 @@ class _UserProfileScreenState extends State<UserProfileScreen>
                 controller.username.value,
                 style: const TextStyle(
                   color: Colors.black, 
-                  fontWeight: FontWeight.w600,
-                  fontSize: 22, // ← было 20, стало 22
+                  fontWeight: FontWeight.w700,
+                  fontSize: 20,
                   letterSpacing: -0.3,
                 ),
                 overflow: TextOverflow.ellipsis,
@@ -566,26 +572,43 @@ class _UserProfileScreenState extends State<UserProfileScreen>
   }
 
   Widget _buildProfileAvatar() {
-    return Obx(() => ClipOval(
-      child: CachedNetworkImage(
-        imageUrl: controller.avatarUrl.value,
-        width: 96,
-        height: 96,
-        fit: BoxFit.cover,
-        placeholder: (context, url) => Container(
-          width: 96,
-          height: 96,
-          color: Colors.grey[200],
-          child: const Icon(Icons.person, size: 48, color: Colors.grey),
+    return Obx(() {
+      final String avatarUrl = controller.avatarUrl.value;
+
+      return GestureDetector(
+        // зажатие увеличивает аватарку, закрывается нажатием на экран
+        onLongPress: () => _avatarPreview.show(context, avatarUrl, _avatarKey),
+        behavior: HitTestBehavior.opaque,
+        child: ValueListenableBuilder<bool>(
+          valueListenable: _avatarPreview.isShowing,
+          builder: (context, showing, child) => Opacity(
+            opacity: showing ? 0.0 : 1.0, // прячем оригинал, пока открыта большая
+            child: child,
+          ),
+          child: ClipOval(
+            key: _avatarKey,
+            child: CachedNetworkImage(
+              imageUrl: avatarUrl,
+              width: 96,
+              height: 96,
+              fit: BoxFit.cover,
+              placeholder: (context, url) => Container(
+                width: 96,
+                height: 96,
+                color: Colors.grey[200],
+                child: const Icon(Icons.person, size: 48, color: Colors.grey),
+              ),
+              errorWidget: (context, url, error) => Container(
+                width: 96,
+                height: 96,
+                color: Colors.grey[200],
+                child: const Icon(Icons.person, size: 48, color: Colors.grey),
+              ),
+            ),
+          ),
         ),
-        errorWidget: (context, url, error) => Container(
-          width: 96,
-          height: 96,
-          color: Colors.grey[200],
-          child: const Icon(Icons.person, size: 48, color: Colors.grey),
-        ),
-      ),
-    ));
+      );
+    });
   }
 
   // ✅ ПАТЧ: тот же стиль, что в своём профиле
