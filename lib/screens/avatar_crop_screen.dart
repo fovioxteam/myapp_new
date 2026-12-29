@@ -178,13 +178,15 @@ class _AvatarCropScreenState extends State<AvatarCropScreen> {
     final double bottomInset = MediaQuery.viewPaddingOf(context).bottom;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.light.copyWith(
+      // Тёмные значки статус-бара на белом фоне
+      value: SystemUiOverlayStyle.dark.copyWith(
         statusBarColor: Colors.transparent,
         systemNavigationBarColor: Colors.transparent,
+        systemNavigationBarIconBrightness: Brightness.dark,
         systemNavigationBarContrastEnforced: false,
       ),
       child: Scaffold(
-        backgroundColor: Colors.black,
+        backgroundColor: Colors.white,
         body: SafeArea(
           bottom: false,
           child: Column(
@@ -195,7 +197,7 @@ class _AvatarCropScreenState extends State<AvatarCropScreen> {
                 child: Text(
                   'Move and Scale',
                   style: TextStyle(
-                    color: Colors.white,
+                    color: Colors.black,
                     fontSize: 17,
                     fontWeight: FontWeight.w600,
                   ),
@@ -219,27 +221,30 @@ class _AvatarCropScreenState extends State<AvatarCropScreen> {
                       return const Center(
                         child: Text(
                           'Could not open the photo',
-                          style: TextStyle(color: Colors.white70),
+                          style: TextStyle(color: Colors.black54),
                         ),
                       );
                     }
                     if (_image == null) {
                       return const Center(
-                        child: CircularProgressIndicator(color: Colors.white),
+                        child: CircularProgressIndicator(color: Colors.black),
                       );
                     }
 
-                    return GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onScaleStart: _onScaleStart,
-                      onScaleUpdate: _onScaleUpdate,
-                      child: CustomPaint(
-                        size: Size.infinite,
-                        painter: _CropPainter(
-                          image: _image!,
-                          offset: _offset,
-                          scale: _baseScale * _scale,
-                          diameter: _diameter,
+                    // ClipRect: увеличенное фото не заезжает на заголовок и кнопки
+                    return ClipRect(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onScaleStart: _onScaleStart,
+                        onScaleUpdate: _onScaleUpdate,
+                        child: CustomPaint(
+                          size: Size.infinite,
+                          painter: _CropPainter(
+                            image: _image!,
+                            offset: _offset,
+                            scale: _baseScale * _scale,
+                            diameter: _diameter,
+                          ),
                         ),
                       ),
                     );
@@ -261,7 +266,7 @@ class _AvatarCropScreenState extends State<AvatarCropScreen> {
                         child: Text(
                           'Cancel',
                           style: TextStyle(
-                            color: Colors.white,
+                            color: Colors.black,
                             fontSize: 16,
                             fontWeight: FontWeight.w500,
                           ),
@@ -279,13 +284,13 @@ class _AvatarCropScreenState extends State<AvatarCropScreen> {
                                 height: 18,
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2,
-                                  color: Colors.white,
+                                  color: Colors.black,
                                 ),
                               )
                             : Text(
                                 'Done',
                                 style: TextStyle(
-                                  color: _image == null ? Colors.white38 : Colors.white,
+                                  color: _image == null ? Colors.black38 : Colors.black,
                                   fontSize: 16,
                                   fontWeight: FontWeight.w700,
                                 ),
@@ -333,21 +338,21 @@ class _CropPainter extends CustomPainter {
       Paint()..filterQuality = FilterQuality.high,
     );
 
-    // Затемнение с круглым «окном»
+    // Белая вуаль с круглым «окном»
     final Path overlay = Path()
       ..fillType = PathFillType.evenOdd
       ..addRect(Offset.zero & size)
       ..addOval(Rect.fromCircle(center: center, radius: diameter / 2));
-    canvas.drawPath(overlay, Paint()..color = Colors.black.withOpacity(0.65));
+    canvas.drawPath(overlay, Paint()..color = Colors.white.withOpacity(0.8));
 
-    // Тонкая рамка круга
+    // Тонкая серая рамка круга (белую на белом не было бы видно)
     canvas.drawCircle(
       center,
       diameter / 2,
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.5
-        ..color = Colors.white.withOpacity(0.9),
+        ..color = Colors.black.withOpacity(0.15),
     );
   }
 

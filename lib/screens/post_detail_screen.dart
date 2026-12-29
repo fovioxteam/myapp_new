@@ -9,6 +9,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../widgets/post_item.dart';
 import '../controllers/post_controller.dart';
 import '../services/recommendation_service.dart';
+import 'feed_screen.dart' show FastPageScrollPhysics;
 
 class PostDetailScreen extends StatefulWidget {
   final List<Map<String, dynamic>>? posts;
@@ -236,6 +237,10 @@ class _PostDetailScreenState extends State<PostDetailScreen>
         key: const PageStorageKey('post_detail_carousel'),
         controller: _pageController,
         scrollDirection: Axis.vertical,
+        // тот же быстрый свайп, что и в главной ленте
+        physics: const FastPageScrollPhysics(),
+        // соседние посты строятся заранее, чтобы не мелькала пустота
+        allowImplicitScrolling: true,
         itemCount: _carouselPosts.length,
         onPageChanged: (index) {
           if (_carouselPosts.isEmpty) return;

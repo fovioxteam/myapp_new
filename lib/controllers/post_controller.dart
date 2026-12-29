@@ -7,6 +7,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import '../services/recommendation_service.dart';
 import '../services/r2_service.dart';
 import '../services/video_cache_service.dart';
@@ -18,6 +19,7 @@ class PostController extends GetxController {
   // 🔥 ЛОКАЛЬНОЕ ХРАНИЛИЩЕ (без Firestore)
   final _storage = GetStorage();
   static const String _seenCacheKey = 'seen_posts_local_v1';
+  static const String _feedKey = 'feed_cache_v1';
 
   final RxMap<String, Map<String, dynamic>> posts = <String, Map<String, dynamic>>{}.obs;
   final RxList<Map<String, dynamic>> feedPosts = <Map<String, dynamic>>[].obs;
@@ -41,11 +43,11 @@ class PostController extends GetxController {
   static final Map<String, String> _avatarUrlCache = {};
   static final Map<String, String> _usernameCache = {};
   static final Map<String, String> _badgeTypeCache = {};
+  final Map<String, Future<String>> _badgeRequests = {};
 
   static const int maxAuthorCache = 200;
   static const int maxImageCache = 200;
 
-  static const int _maxVideoCache = 3;
   final Set<String> _preloadedVideos = {};
   final Map<String, DateTime> _videoCacheTime = {};
   final Map<String, VideoPlayerController> _videoControllers = {};
@@ -102,6 +104,56 @@ class PostController extends GetxController {
     seenPosts.clear();
     _storage.remove(_seenCacheKey);
     print('🗑️ [SEEN] Cleared');
+  }
+
+  // ============================================================
+  // ⚡ КЭШ ЛЕНТЫ: прошлые посты видны сразу, пока грузятся новые
+  // ============================================================
+  void _saveFeed(List<Map<String, dynamic>> list) {
+    if (list.isEmpty) return;
+    // Только простые поля, которые можно записать на диск
+    const keys = [
+      'id', 'userId', 'userName', 'userAvatar', 'userBadgeType', 'imageUrl', 'url',
+      'images', 'imageUrls', 'imageCount', 'fitModes', 'caption', 'likes', 'comments',
+      'saves', 'createdAt', 'hashtags', 'domainCategory', 'linkDomain', 'clicks',
+      'hotScore', 'mediaType', 'videoUrl', 'thumbnailUrl',
+    ];
+    _storage.write(
+      _feedKey,
+      list.take(5).map((p) {
+        final copy = <String, dynamic>{
+          for (final key in keys) key: p[key],
+        };
+        final date = p['createdAt'];
+        copy['createdAt'] = date is Timestamp ? date.millisecondsSinceEpoch : null;
+        return copy;
+      }).toList(),
+    );
+  }
+
+  bool _restoreFeed() {
+    try {
+      final raw = _storage.read<List>(_feedKey);
+      if (raw == null || raw.isEmpty) return false;
+      final list = raw.map((e) {
+        final p = Map<String, dynamic>.from(e as Map);
+        final date = p['createdAt'];
+        if (date is int) p['createdAt'] = Timestamp.fromMillisecondsSinceEpoch(date);
+        for (final key in ['images', 'imageUrls', 'fitModes', 'hashtags']) {
+          p[key] = List<String>.from(p[key] ?? []);
+        }
+        p['tags'] = <Map<String, dynamic>>[];
+        return p;
+      }).toList();
+      for (final p in list) {
+        posts[p['id'] as String] = p;
+      }
+      feedPosts.assignAll(list);
+      return true;
+    } catch (e) {
+      print('❌ [FEED CACHE] $e');
+      return false;
+    }
   }
 
   @override
@@ -178,17 +230,20 @@ class PostController extends GetxController {
     }
   }
 
-  Future<String> _getUserBadgeType(String userId) async {
-    if (_badgeTypeCache.containsKey(userId)) return _badgeTypeCache[userId]!;
-    try {
-      final doc = await _firestore.collection('users').doc(userId).get();
-      final badge = doc.data()?['badgeType']?.toString() ?? '';
-      _badgeTypeCache[userId] = badge;
-      return badge;
-    } catch (e) {
-      _badgeTypeCache[userId] = '';
-      return '';
-    }
+  // Один запрос значка на автора, даже если постов много
+  Future<String> _getUserBadgeType(String userId) {
+    final cached = _badgeTypeCache[userId];
+    if (cached != null) return Future.value(cached);
+    return _badgeRequests.putIfAbsent(userId, () async {
+      try {
+        final doc = await _firestore.collection('users').doc(userId).get();
+        return _badgeTypeCache[userId] = doc.data()?['badgeType']?.toString() ?? '';
+      } catch (_) {
+        return '';
+      } finally {
+        _badgeRequests.remove(userId);
+      }
+    });
   }
 
   // 🔥 ГЛАВНЫЙ ФИКС ДЛЯ ГАЛОЧКИ (Вызывается из feed_screen)
@@ -341,80 +396,27 @@ class PostController extends GetxController {
     return urls;
   }
 
+  // ⚡ Качаем в тот же кэш, из которого читает VideoPlayerWidget
   void preloadVideo(String videoUrl) {
-    if (videoUrl.isEmpty) return;
-    if (_videoPreloadingInProgress.contains(videoUrl)) return;
-    if (_preloadedVideos.contains(videoUrl)) return;
-
-    if (_videoControllers.length >= _maxVideoCache) {
-      final oldestUrl = _videoControllers.keys.first;
-      final controller = _videoControllers.remove(oldestUrl);
-      if (controller != null) {
-        controller.removeListener(() {});
-        controller.pause();
-        controller.dispose();
-      }
-      _preloadedVideos.remove(oldestUrl);
-      _videoCacheTime.remove(oldestUrl);
-    }
-
-    _videoPreloadingInProgress.add(videoUrl);
-    _preloadedVideos.add(videoUrl);
-    _videoCacheTime[videoUrl] = DateTime.now();
-
-    try {
-      final controller = VideoPlayerController.networkUrl(
-        Uri.parse(videoUrl),
-        videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
-      );
-      _videoControllers[videoUrl] = controller;
-      controller.initialize().then((_) {
-        _videoPreloadingInProgress.remove(videoUrl);
-      }).catchError((e) {
+    if (videoUrl.isEmpty || !_preloadedVideos.add(videoUrl)) return;
+    unawaited(() async {
+      try {
+        final cache = DefaultCacheManager();
+        if (await cache.getFileFromCache(videoUrl) == null) {
+          await cache.downloadFile(videoUrl);
+        }
+      } catch (_) {
         _preloadedVideos.remove(videoUrl);
-        _videoCacheTime.remove(videoUrl);
-        _videoControllers.remove(videoUrl);
-        _videoPreloadingInProgress.remove(videoUrl);
-      });
-    } catch (e) {
-      _preloadedVideos.remove(videoUrl);
-      _videoCacheTime.remove(videoUrl);
-      _videoPreloadingInProgress.remove(videoUrl);
-    }
-
-    _videoCacheService.preCacheVideo(videoUrl);
-    _cleanVideoCache();
+      }
+    }());
   }
 
   VideoPlayerController? getCachedVideoController(String videoUrl) => _videoControllers[videoUrl];
 
-  void preloadFeedVideos(List<Map<String, dynamic>> posts, {int maxPreload = 3}) {
-    int count = 0;
-    for (var post in posts) {
-      if (count >= maxPreload) break;
-      if (post['mediaType']?.toString() == 'video') {
-        final videoUrl = post['videoUrl']?.toString();
-        if (videoUrl != null && videoUrl.isNotEmpty) {
-          preloadVideo(videoUrl);
-          count++;
-        }
-      }
-    }
-  }
+  // Пачками видео больше не качаем: нужные грузит _preloadAroundPage в ленте
+  void preloadFeedVideos(List<Map<String, dynamic>> posts, {int maxPreload = 3}) {}
 
-  void preloadProfileVideos(List<Map<String, dynamic>> posts, {int maxPreload = 3}) {
-    int count = 0;
-    for (var post in posts) {
-      if (count >= maxPreload) break;
-      if (post['mediaType']?.toString() == 'video') {
-        final videoUrl = post['videoUrl']?.toString();
-        if (videoUrl != null && videoUrl.isNotEmpty) {
-          _videoCacheService.preCacheVideo(videoUrl);
-          count++;
-        }
-      }
-    }
-  }
+  void preloadProfileVideos(List<Map<String, dynamic>> posts, {int maxPreload = 3}) {}
 
   // 🔥 ЖЕСТКАЯ ОСТАНОВКА ВСЕХ ВИДЕО
   void pauseAllVideosExcept(String activeVideoUrl) {
@@ -435,38 +437,6 @@ class PostController extends GetxController {
       return await _videoCacheService.getController(videoUrl);
     } catch (e) {
       return null;
-    }
-  }
-
-  void _cleanVideoCache() {
-    final now = DateTime.now();
-    final toRemove = <String>[];
-    for (var entry in _videoCacheTime.entries) {
-      if (now.difference(entry.value).inMinutes > 10) toRemove.add(entry.key);
-    }
-    for (var url in toRemove) {
-      _preloadedVideos.remove(url);
-      _videoCacheTime.remove(url);
-      final controller = _videoControllers.remove(url);
-      if (controller != null) {
-        controller.removeListener(() {});
-        controller.pause();
-        controller.dispose();
-      }
-    }
-    if (_videoControllers.length > _maxVideoCache) {
-      final sorted = _videoCacheTime.entries.toList()..sort((a, b) => a.value.compareTo(b.value));
-      final toRemoveOld = sorted.take(_videoControllers.length - _maxVideoCache).toList();
-      for (var entry in toRemoveOld) {
-        _preloadedVideos.remove(entry.key);
-        _videoCacheTime.remove(entry.key);
-        final controller = _videoControllers.remove(entry.key);
-        if (controller != null) {
-          controller.removeListener(() {});
-          controller.pause();
-          controller.dispose();
-        }
-      }
     }
   }
 
@@ -727,16 +697,7 @@ class PostController extends GetxController {
 
       posts[postId] = postCopy;
       _syncPostToOriginalLists(postId, postCopy);
-
-      final dynamic imageUrlsRaw = post['imageUrls'];
-      if (imageUrlsRaw is List) {
-        final urls = imageUrlsRaw.map((e) => e?.toString() ?? '').where((e) => e.isNotEmpty).toList();
-        if (urls.isNotEmpty) preloadPostImages(urls);
-      }
-
-      if (postCopy['mediaType'] == 'video' && videoUrl != null && videoUrl.isNotEmpty) {
-        preloadVideo(videoUrl);
-      }
+      // ⚡ Здесь ничего не предзагружаем: это делает лента для соседних постов
     }
   }
 
@@ -816,6 +777,9 @@ class PostController extends GetxController {
     try {
       final currentUser = _auth.currentUser;
 
+      // ⚡ Первый запуск: сразу показываем прошлую ленту
+      final fromCache = refresh && feedPosts.isEmpty && currentUser != null && _restoreFeed();
+
       if (currentUser == null) {
         Query query = _firestore.collection('posts').orderBy('createdAt', descending: true).limit(_pageSize);
         if (!refresh && _lastFeedDoc != null) query = query.startAfterDocument(_lastFeedDoc!);
@@ -845,14 +809,12 @@ class PostController extends GetxController {
         } else {
           _hasMoreFeed = false;
         }
-
-        preloadFeedVideos(feedPosts, maxPreload: 3);
         return;
       }
 
       final followingUsers = await _getFollowingUsers();
       final recommendationService = RecommendationService();
-      
+
       final recommendedPosts = await recommendationService.getPersonalizedFeed(
         userId: currentUser.uid,
         followingUsers: followingUsers,
@@ -861,24 +823,22 @@ class PostController extends GetxController {
         refresh: refresh,
       );
 
-      addPostsToStorage(recommendedPosts, markAsInFeed: true);
+      addPostsToStorage(recommendedPosts, markAsInFeed: !fromCache);
 
       if (refresh) {
-        feedPosts.clear();
+        if (!fromCache) feedPosts.clear();
         _lastFeedDoc = null;
-        _hasMoreFeed = true;
         _loadedPostIds.clear();
       }
-      final existingIds = feedPosts.map((p) => p['id']).toSet();
-      final newPosts = recommendedPosts.where((p) => !existingIds.contains(p['id'])).toList();
-      if (refresh) {
+      if (refresh && !fromCache) {
         feedPosts.assignAll(recommendedPosts);
       } else {
-        feedPosts.addAll(newPosts);
+        // Если показан кэш, новые посты добавляются после него
+        final existingIds = feedPosts.map((p) => p['id']).toSet();
+        feedPosts.addAll(recommendedPosts.where((p) => !existingIds.contains(p['id'])));
       }
       _hasMoreFeed = recommendedPosts.length == RecommendationService.FETCH_LIMIT;
-
-      preloadFeedVideos(feedPosts, maxPreload: 3);
+      _saveFeed(recommendedPosts);
     } catch (e) {
       print('❌ [FEED] Error loading feed: $e');
     } finally {
@@ -935,8 +895,6 @@ class PostController extends GetxController {
             userPosts[userId] = updatedList;
           }
         }
-
-        preloadProfileVideos(updatedList, maxPreload: 3);
       }
       if (snapshot.docs.isNotEmpty) {
         _lastUserDoc[userId] = snapshot.docs.last;

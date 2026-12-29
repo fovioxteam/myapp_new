@@ -804,7 +804,7 @@ class FastPageScrollPhysics extends ScrollPhysics {
   @override
   SpringDescription get spring => SpringDescription.withDampingRatio(
         mass: 0.5,
-        stiffness: 300,
+        stiffness: 500, // было 300: больше = быстрее
         ratio: 1.1,
       );
 }

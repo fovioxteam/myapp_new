@@ -25,9 +25,9 @@ function initAlgolia(adminKey) {
     console.log('⚠️ ALGOLIA_ADMIN_KEY not provided');
     return { postsIndex: null, usersIndex: null };
   }
-  
+
   if (algoliaClient) return { postsIndex, usersIndex };
-  
+
   try {
     algoliaClient = algoliasearch(ALGOLIA_APP_ID, adminKey);
     postsIndex = algoliaClient.initIndex("posts");
@@ -36,7 +36,7 @@ function initAlgolia(adminKey) {
   } catch (e) {
     console.error('❌ Algolia init error:', e);
   }
-  
+
   return { postsIndex, usersIndex };
 }
 
@@ -45,11 +45,11 @@ function initAlgolia(adminKey) {
 // ============================================
 async function deleteCollectionInBatches(collectionRef, batchSize = 400) {
   let totalDeleted = 0;
-  
+
   while (true) {
     const snapshot = await collectionRef.limit(batchSize).get();
     if (snapshot.empty) break;
-    
+
     const batch = db.batch();
     for (const doc of snapshot.docs) {
       batch.delete(doc.ref);
@@ -59,43 +59,38 @@ async function deleteCollectionInBatches(collectionRef, batchSize = 400) {
     console.log(`   Deleted ${totalDeleted} so far...`);
     await new Promise(resolve => setTimeout(resolve, 100));
   }
-  
+
   return totalDeleted;
 }
 
 async function deleteQueryInBatches(query, batchSize = 400) {
-  let totalDeleted = 0;
-  
-  while (true) {
-    const snapshot = await query.limit(batchSize).get();
-    if (snapshot.empty) break;
-    
-    const batch = db.batch();
-    for (const doc of snapshot.docs) {
-      batch.delete(doc.ref);
-    }
-    await batch.commit();
-    totalDeleted += snapshot.size;
-    console.log(`   Deleted ${totalDeleted} so far...`);
-    await new Promise(resolve => setTimeout(resolve, 100));
-  }
-  
-  return totalDeleted;
+  // Запрос и коллекция удаляются одинаково
+  return deleteCollectionInBatches(query, batchSize);
+}
+
+// ============================================
+// 🔴 HELPER: СКОЛЬКО НЕПРОЧИТАННЫХ (ДЛЯ КРУЖОЧКА)
+// ============================================
+async function getUnreadTotal(userId) {
+  const chats = await db.collection('chats')
+    .where('participants', 'array-contains', userId)
+    .get();
+  return chats.docs.reduce((sum, d) => sum + (d.data().unreadCount?.[userId] || 0), 0);
 }
 
 // ============================================
 // 🔥 HELPER: ОТПРАВКА PUSH УВЕДОМЛЕНИЯ
 // ============================================
-async function sendPushNotificationHelper(token, title, body, route, entityId, senderId, senderName, extraData = {}) {
+async function sendPushNotificationHelper(token, title, body, route, entityId, senderId, senderName, extraData = {}, badge) {
   if (!token) return false;
-  
+
   const deepLink = `foviox://${route}/${entityId}`;
-  
+
   const message = {
     token: token,
-    notification: { 
-      title: title, 
-      body: body 
+    notification: {
+      title: title,
+      body: body
     },
     data: {
       type: route === 'post' ? 'like' : (route === 'profile' ? 'follow' : 'message'),
@@ -121,12 +116,12 @@ async function sendPushNotificationHelper(token, title, body, route, entityId, s
       payload: {
         aps: {
           sound: 'default',
-          badge: 1,
+          ...(badge !== undefined && { badge }),
         },
       },
     },
   };
-  
+
   try {
     await admin.messaging().send(message);
     console.log(`✅ Push sent to ${token.substring(0, 10)}... for route: ${route}`);
@@ -136,6 +131,35 @@ async function sendPushNotificationHelper(token, title, body, route, entityId, s
     return false;
   }
 }
+
+// ============================================
+// 🔴 ОБНОВЛЕНИЕ КРУЖОЧКА ПОСЛЕ ПРОЧТЕНИЯ
+// ============================================
+exports.syncBadgeOnRead = functions.firestore
+  .document('chats/{chatId}')
+  .onUpdate(async (change) => {
+    const before = change.before.data().unreadCount || {};
+    const after = change.after.data().unreadCount || {};
+
+    for (const userId of Object.keys(before)) {
+      if ((after[userId] || 0) >= before[userId]) continue;
+
+      try {
+        const userDoc = await db.collection('users').doc(userId).get();
+        const token = userDoc.data()?.fcmToken;
+        if (!token) continue;
+
+        const badge = await getUnreadTotal(userId);
+        await admin.messaging().send({
+          token,
+          apns: { payload: { aps: { badge } } }, // без текста и звука
+        });
+      } catch (e) {
+        console.error('❌ Badge sync error:', e);
+      }
+    }
+    return null;
+  });
 
 // ============================================
 // 🔥 MARK CHAT AS READ
@@ -149,7 +173,7 @@ exports.markChatAsRead = functions
 
     const userId = context.auth.uid;
     const { chatId } = data;
-    
+
     if (!chatId) {
       throw new functions.https.HttpsError('invalid-argument', 'chatId is required');
     }
@@ -159,59 +183,58 @@ exports.markChatAsRead = functions
     try {
       const chatRef = db.collection('chats').doc(chatId);
       const chatDoc = await chatRef.get();
-      
+
       if (!chatDoc.exists) {
         throw new functions.https.HttpsError('not-found', 'Chat not found');
       }
-      
+
       const chatData = chatDoc.data();
       const participants = chatData.participants || [];
-      
+
       if (!participants.includes(userId)) {
         throw new functions.https.HttpsError('permission-denied', 'User is not a participant');
       }
-      
+
       await chatRef.update({
         [`unreadCount.${userId}`]: 0,
         [`lastRead.${userId}`]: admin.firestore.FieldValue.serverTimestamp(),
       });
-      
+
       const messagesSnapshot = await chatRef
         .collection('messages')
         .where('senderId', '!=', userId)
         .get();
-      
+
       const batch = db.batch();
-      
+
       for (const doc of messagesSnapshot.docs) {
-        const messageData = doc.data();
-        if (messageData.read !== true) {
+        if (doc.data().read !== true) {
           batch.update(doc.ref, {
             'read': true,
             'readAt': admin.firestore.FieldValue.serverTimestamp(),
           });
         }
       }
-      
+
       const notificationsSnapshot = await db.collection('notifications')
         .where('userId', '==', userId)
         .where('chatId', '==', chatId)
         .where('isRead', '==', false)
         .get();
-      
+
       for (const doc of notificationsSnapshot.docs) {
         batch.update(doc.ref, { isRead: true });
       }
-      
+
       await batch.commit();
-      
+
       console.log(`✅ [CF] Chat ${chatId} marked as read for user ${userId}`);
-      
-      return { 
-        success: true, 
+
+      return {
+        success: true,
         message: 'Chat marked as read',
       };
-      
+
     } catch (error) {
       console.error(`❌ [CF] Error marking chat as read: ${error}`);
       throw new functions.https.HttpsError('internal', error.message);
@@ -227,48 +250,52 @@ exports.markMessageAsRead = functions
     if (!context.auth) {
       throw new functions.https.HttpsError('unauthenticated', 'User must be logged in');
     }
-    
+
     const userId = context.auth.uid;
     const { chatId, messageId } = data;
-    
+
     if (!chatId || !messageId) {
       throw new functions.https.HttpsError('invalid-argument', 'chatId and messageId are required');
     }
-    
+
     console.log(`📖 [CF] markMessageAsRead: chatId=${chatId}, messageId=${messageId}, userId=${userId}`);
-    
+
     try {
       const chatRef = db.collection('chats').doc(chatId);
+      const chatDoc = await chatRef.get();
+      if (!chatDoc.data()?.participants?.includes(userId)) {
+        throw new functions.https.HttpsError('permission-denied', 'User is not a participant');
+      }
+
       const messageRef = chatRef.collection('messages').doc(messageId);
-      
       const messageDoc = await messageRef.get();
       if (!messageDoc.exists) {
         throw new functions.https.HttpsError('not-found', 'Message not found');
       }
-      
+
       const messageData = messageDoc.data();
       if (messageData.senderId === userId) {
         console.log(`⏭️ [CF] User marked own message as read, skipping`);
         return { success: true, message: 'Own message' };
       }
-      
+
       await messageRef.update({
         'read': true,
         'readAt': admin.firestore.FieldValue.serverTimestamp(),
       });
-      
+
       const allMessagesSnapshot = await chatRef
         .collection('messages')
         .where('senderId', '!=', userId)
         .get();
-      
+
       let remainingUnread = 0;
       for (const doc of allMessagesSnapshot.docs) {
         if (doc.data().read !== true) {
           remainingUnread++;
         }
       }
-      
+
       if (remainingUnread === 0) {
         await chatRef.update({
           [`unreadCount.${userId}`]: 0,
@@ -280,11 +307,11 @@ exports.markMessageAsRead = functions
           [`unreadCount.${userId}`]: Math.max(0, currentUnread - 1),
         });
       }
-      
+
       console.log(`✅ [CF] Message ${messageId} marked as read`);
-      
+
       return { success: true };
-      
+
     } catch (error) {
       console.error(`❌ [CF] Error marking message as read: ${error}`);
       throw new functions.https.HttpsError('internal', error.message);
@@ -300,26 +327,30 @@ exports.clearAllUnreadForChat = functions
     if (!context.auth) {
       throw new functions.https.HttpsError('unauthenticated', 'User must be logged in');
     }
-    
+
     const userId = context.auth.uid;
     const { chatId } = data;
-    
+
     if (!chatId) {
       throw new functions.https.HttpsError('invalid-argument', 'chatId is required');
     }
-    
+
     console.log(`🧹 [CF] clearAllUnreadForChat: chatId=${chatId}, userId=${userId}`);
-    
+
     try {
       const chatRef = db.collection('chats').doc(chatId);
-      
+      const chatDoc = await chatRef.get();
+      if (!chatDoc.data()?.participants?.includes(userId)) {
+        throw new functions.https.HttpsError('permission-denied', 'User is not a participant');
+      }
+
       const messagesSnapshot = await chatRef
         .collection('messages')
         .where('senderId', '!=', userId)
         .get();
-      
+
       const batch = db.batch();
-      
+
       for (const doc of messagesSnapshot.docs) {
         if (doc.data().read !== true) {
           batch.update(doc.ref, {
@@ -328,30 +359,28 @@ exports.clearAllUnreadForChat = functions
           });
         }
       }
-      
+
       batch.update(chatRef, {
         [`unreadCount.${userId}`]: 0,
         [`lastRead.${userId}`]: admin.firestore.FieldValue.serverTimestamp(),
       });
-      
+
       const notificationsSnapshot = await db.collection('notifications')
         .where('userId', '==', userId)
         .where('chatId', '==', chatId)
         .where('isRead', '==', false)
         .get();
-      
+
       for (const doc of notificationsSnapshot.docs) {
         batch.update(doc.ref, { isRead: true });
       }
-      
+
       await batch.commit();
-      
+
       console.log(`✅ [CF] Cleared unread messages for chat ${chatId}`);
-      
-      return {
-        success: true,
-      };
-      
+
+      return { success: true };
+
     } catch (error) {
       console.error(`❌ [CF] Error clearing unread: ${error}`);
       throw new functions.https.HttpsError('internal', error.message);
@@ -367,39 +396,42 @@ exports.syncUnreadCount = functions
     if (!context.auth) {
       throw new functions.https.HttpsError('unauthenticated', 'User must be logged in');
     }
-    
+
     const userId = context.auth.uid;
     const { chatId } = data;
-    
+
     if (!chatId) {
       throw new functions.https.HttpsError('invalid-argument', 'chatId is required');
     }
-    
+
     console.log(`🔄 [CF] syncUnreadCount: chatId=${chatId}, userId=${userId}`);
-    
+
     try {
       const chatRef = db.collection('chats').doc(chatId);
       const chatDoc = await chatRef.get();
-      
+
       if (!chatDoc.exists) {
         throw new functions.https.HttpsError('not-found', 'Chat not found');
       }
-      
+
       const chatData = chatDoc.data();
+      if (!chatData.participants?.includes(userId)) {
+        throw new functions.https.HttpsError('permission-denied', 'User is not a participant');
+      }
       const firestoreUnread = chatData.unreadCount?.[userId] || 0;
-      
+
       const messagesSnapshot = await chatRef
         .collection('messages')
         .where('senderId', '!=', userId)
         .get();
-      
+
       let actualUnread = 0;
       for (const doc of messagesSnapshot.docs) {
         if (doc.data().read !== true) {
           actualUnread++;
         }
       }
-      
+
       let fixed = false;
       if (firestoreUnread !== actualUnread) {
         console.log(`⚠️ [CF] Unread count mismatch: Firestore=${firestoreUnread}, Actual=${actualUnread}. Fixing...`);
@@ -408,14 +440,14 @@ exports.syncUnreadCount = functions
         });
         fixed = true;
       }
-      
+
       return {
         success: true,
         firestoreUnread: firestoreUnread,
         actualUnread: actualUnread,
         fixed: fixed,
       };
-      
+
     } catch (error) {
       console.error(`❌ [CF] Error syncing unread count: ${error}`);
       throw new functions.https.HttpsError('internal', error.message);
@@ -431,38 +463,36 @@ exports.getUnreadCounts = functions
     if (!context.auth) {
       throw new functions.https.HttpsError('unauthenticated', 'User must be logged in');
     }
-    
+
     const userId = context.auth.uid;
-    
+
     console.log(`📊 [CF] getUnreadCounts called for user: ${userId}`);
-    
+
     try {
       const chatsSnapshot = await db.collection('chats')
         .where('participants', 'array-contains', userId)
         .get();
-      
+
       const unreadCounts = {};
       let total = 0;
-      
+
       for (const doc of chatsSnapshot.docs) {
-        const chatData = doc.data();
-        const unreadMap = chatData.unreadCount || {};
-        const unread = unreadMap[userId] || 0;
-        
+        const unread = doc.data().unreadCount?.[userId] || 0;
+
         if (unread > 0) {
           unreadCounts[doc.id] = unread;
           total += unread;
         }
       }
-      
+
       console.log(`📊 [CF] Found ${Object.keys(unreadCounts).length} chats with unread, total=${total}`);
-      
+
       return {
         success: true,
         unreadCounts: unreadCounts,
         total: total,
       };
-      
+
     } catch (error) {
       console.error(`❌ [CF] Error getting unread counts: ${error}`);
       throw new functions.https.HttpsError('internal', error.message);
@@ -478,32 +508,31 @@ exports.getAllUnreadChats = functions
     if (!context.auth) {
       throw new functions.https.HttpsError('unauthenticated', 'User must be logged in');
     }
-    
+
     const userId = context.auth.uid;
-    
+
     console.log(`📊 [CF] getAllUnreadChats for user: ${userId}`);
-    
+
     try {
       const chatsSnapshot = await db.collection('chats')
         .where('participants', 'array-contains', userId)
         .get();
-      
+
       const unreadChats = [];
-      
+
       for (const doc of chatsSnapshot.docs) {
         const chatData = doc.data();
-        const unreadMap = chatData.unreadCount || {};
-        const unread = unreadMap[userId] || 0;
-        
+        const unread = chatData.unreadCount?.[userId] || 0;
+
         if (unread > 0) {
           const otherUserId = chatData.participants.find(p => p !== userId);
           let otherUserData = {};
-          
+
           if (otherUserId) {
             const userDoc = await db.collection('users').doc(otherUserId).get();
             otherUserData = userDoc.data() || {};
           }
-          
+
           unreadChats.push({
             chatId: doc.id,
             unreadCount: unread,
@@ -515,15 +544,15 @@ exports.getAllUnreadChats = functions
           });
         }
       }
-      
+
       console.log(`📊 [CF] Found ${unreadChats.length} chats with unread messages`);
-      
+
       return {
         success: true,
         unreadChats: unreadChats,
         totalUnread: unreadChats.reduce((sum, chat) => sum + chat.unreadCount, 0),
       };
-      
+
     } catch (error) {
       console.error(`❌ [CF] Error getting unread chats: ${error}`);
       throw new functions.https.HttpsError('internal', error.message);
@@ -537,59 +566,47 @@ exports.sendPushNotification = functions
   .runWith({ enforceAppCheck: false })
   .https.onCall(async (data, context) => {
     console.log("📱 [sendPushNotification] Called");
-    
+
     if (!context.auth) {
       throw new functions.https.HttpsError('unauthenticated', 'Not authenticated');
     }
-    
-    const { userId, title, body, route, entityId, senderId, senderName } = data;
-    
+
+    const { userId, title, body, route, entityId } = data;
+    // Отправитель берётся только из авторизации, чтобы нельзя было выдать себя за другого
+    const senderId = context.auth.uid;
+
     console.log(`📱 [sendPushNotification] To: ${userId}, Title: ${title}`);
-    
+
     if (!userId) {
       throw new functions.https.HttpsError('invalid-argument', 'userId required');
     }
-    
+
     try {
+      const senderDoc = await db.collection('users').doc(senderId).get();
+      const senderName = senderDoc.data()?.username || 'User';
+
       const userDoc = await db.collection('users').doc(userId).get();
       const fcmToken = userDoc.data()?.fcmToken;
-      
+
       if (!fcmToken) {
         console.log(`⚠️ No FCM token for user ${userId}`);
         return { success: false, error: 'No FCM token' };
       }
-      
-      const message = {
-        token: fcmToken,
-        notification: { title: title || 'New message', body: body || '' },
-        data: {
-          type: route === 'post' ? 'like' : (route === 'profile' ? 'follow' : 'message'),
-          route: route || 'chat',
-          entityId: entityId || '',
-          senderId: senderId || '',
-          senderName: senderName || 'User',
-          deepLink: `foviox://${route || 'chat'}/${entityId || ''}`,
-        },
-        android: {
-          priority: 'high',
-          ttl: 0,
-          notification: { 
-            priority: 'max',
-            sound: 'default', 
-            channelId: 'social_notifications',
-            clickAction: 'FLUTTER_NOTIFICATION_CLICK',
-          },
-        },
-        apns: {
-          headers: { 'apns-priority': '10' },
-          payload: { aps: { sound: 'default', badge: 1 } },
-        },
-      };
-      
-      await admin.messaging().send(message);
-      console.log(`✅ Push sent to ${userId}`);
-      return { success: true };
-      
+
+      const sent = await sendPushNotificationHelper(
+        fcmToken,
+        title || 'New message',
+        body || '',
+        route || 'chat',
+        entityId || '',
+        senderId,
+        senderName,
+        {},
+        await getUnreadTotal(userId)
+      );
+
+      return { success: sent };
+
     } catch (error) {
       console.error(`❌ Error sending push:`, error);
       throw new functions.https.HttpsError('internal', error.message);
@@ -626,29 +643,28 @@ exports.onLikeCreated = functions.firestore
     const likeData = snap.data();
     const postId = likeData.postId;
     const likerId = likeData.userId;
-    
+
     console.log(`❤️ New like on post ${postId} from user ${likerId}`);
-    
+
     try {
       const postDoc = await db.collection('posts').doc(postId).get();
       if (!postDoc.exists) {
         console.log(`❌ Post ${postId} not found`);
         return null;
       }
-      
-      const post = postDoc.data();
-      const postOwnerId = post.userId;
-      
+
+      const postOwnerId = postDoc.data().userId;
+
       if (postOwnerId === likerId) {
         console.log(`⏭️ User liked own post, skipping notification`);
         return null;
       }
-      
+
       const likerDoc = await db.collection('users').doc(likerId).get();
       const likerData = likerDoc.data() || {};
       const likerName = likerData.username || likerData.displayName || 'Someone';
       const likerAvatar = likerData.avatarUrl || '';
-      
+
       const notificationRef = db.collection('notifications').doc();
       await notificationRef.set({
         id: notificationRef.id,
@@ -665,10 +681,10 @@ exports.onLikeCreated = functions.firestore
         isRead: false,
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
       });
-      
+
       const userDoc = await db.collection('users').doc(postOwnerId).get();
       const fcmToken = userDoc.data()?.fcmToken;
-      
+
       if (fcmToken) {
         await sendPushNotificationHelper(
           fcmToken,
@@ -681,10 +697,10 @@ exports.onLikeCreated = functions.firestore
           { postId: postId }
         );
       }
-      
+
       console.log(`✅ Like notification processed for post ${postId}`);
       return null;
-      
+
     } catch (error) {
       console.error(`❌ Error in onLikeCreated:`, error);
       return null;
@@ -701,40 +717,39 @@ exports.onCommentCreated = functions.firestore
     const postId = context.params.postId;
     const commentId = context.params.commentId;
     const commenterId = commentData.userId;
-    const commentText = commentData.text;
-    
-    console.log(`💬 New comment on post ${postId} from user ${commenterId}: "${commentText}"`);
-    
+    const commentText = commentData.text || '';
+
+    console.log(`💬 New comment on post ${postId} from user ${commenterId}`);
+
     try {
       const postDoc = await db.collection('posts').doc(postId).get();
       if (!postDoc.exists) {
         console.log(`❌ Post ${postId} not found`);
         return null;
       }
-      
-      const post = postDoc.data();
-      const postOwnerId = post.userId;
+
+      const postOwnerId = postDoc.data().userId;
       const isReply = commentData.replyToCommentId != null;
-      const replyToUserId = commentData.replyToUserId;
-      
+      const replyToUserId = commentData.replyToUserId || null;
+
       const commenterDoc = await db.collection('users').doc(commenterId).get();
       const commenterData = commenterDoc.data() || {};
       const commenterName = commenterData.username || commenterData.displayName || 'Someone';
       const commenterAvatar = commenterData.avatarUrl || '';
-      
+
       let targetUserId = postOwnerId;
       let notificationBody = 'commented on your post';
-      
+
       if (isReply && replyToUserId && replyToUserId !== commenterId) {
         targetUserId = replyToUserId;
         notificationBody = `replied to your comment: "${commentText.substring(0, 50)}${commentText.length > 50 ? '...' : ''}"`;
       }
-      
+
       if (targetUserId === commenterId) {
         console.log(`⏭️ User commented on own post/reply, skipping notification`);
         return null;
       }
-      
+
       const notificationRef = db.collection('notifications').doc();
       await notificationRef.set({
         id: notificationRef.id,
@@ -755,10 +770,10 @@ exports.onCommentCreated = functions.firestore
         isRead: false,
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
       });
-      
+
       const userDoc = await db.collection('users').doc(targetUserId).get();
       const fcmToken = userDoc.data()?.fcmToken;
-      
+
       if (fcmToken) {
         await sendPushNotificationHelper(
           fcmToken,
@@ -771,10 +786,10 @@ exports.onCommentCreated = functions.firestore
           { postId: postId, commentId: commentId }
         );
       }
-      
+
       console.log(`✅ Comment notification processed for post ${postId}`);
       return null;
-      
+
     } catch (error) {
       console.error(`❌ Error in onCommentCreated:`, error);
       return null;
@@ -789,20 +804,20 @@ exports.onFollowCreated = functions.firestore
   .onCreate(async (snap, context) => {
     const followedUserId = context.params.userId;
     const followerId = context.params.followerId;
-    
+
     console.log(`👥 New follow: ${followerId} -> ${followedUserId}`);
-    
+
     try {
       if (followedUserId === followerId) {
         console.log(`⏭️ User followed themselves, skipping notification`);
         return null;
       }
-      
+
       const followerDoc = await db.collection('users').doc(followerId).get();
       const followerData = followerDoc.data() || {};
       const followerName = followerData.username || followerData.displayName || 'Someone';
       const followerAvatar = followerData.avatarUrl || '';
-      
+
       const notificationRef = db.collection('notifications').doc();
       await notificationRef.set({
         id: notificationRef.id,
@@ -818,10 +833,10 @@ exports.onFollowCreated = functions.firestore
         isRead: false,
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
       });
-      
+
       const userDoc = await db.collection('users').doc(followedUserId).get();
       const fcmToken = userDoc.data()?.fcmToken;
-      
+
       if (fcmToken) {
         await sendPushNotificationHelper(
           fcmToken,
@@ -833,10 +848,10 @@ exports.onFollowCreated = functions.firestore
           followerName
         );
       }
-      
+
       console.log(`✅ Follow notification processed for user ${followedUserId}`);
       return null;
-      
+
     } catch (error) {
       console.error(`❌ Error in onFollowCreated:`, error);
       return null;
@@ -852,7 +867,8 @@ exports.onNewMessage = functions.firestore
     const message = snap.data();
     const chatId = context.params.chatId;
     const senderId = message.senderId;
-    const text = message.text;
+    const text = message.text || ''; // у фото/видео может не быть текста
+    const preview = text.length > 100 ? text.substring(0, 100) + '...' : text;
 
     console.log(`📨 New message in chat ${chatId} from user ${senderId}`);
 
@@ -876,54 +892,52 @@ exports.onNewMessage = functions.firestore
         console.log(`❌ Chat ${chatId} not found`);
         return null;
       }
-      
-      const chat = chatDoc.data();
-      const participants = chat.participants || [];
-      
+
+      const participants = chatDoc.data().participants || [];
+
       const updates = {};
       const notifications = [];
       const pushTokens = [];
 
       for (const userId of participants) {
         if (String(userId) === String(senderId)) continue;
-        
+
         const mutedDoc = await db.collection('users')
           .doc(userId)
           .collection('mutedChats')
           .doc(chatId)
           .get();
-        
-        const isMuted = mutedDoc.exists;
-        
-        if (!isMuted) {
-          const currentUnread = chat.unreadCount?.[userId] || 0;
-          updates[`unreadCount.${userId}`] = currentUnread + 1;
 
-          const notificationRef = db.collection('notifications').doc();
-          notifications.push(notificationRef.set({
-            id: notificationRef.id,
-            userId,
-            type: 'message',
-            route: 'chat',
-            entityId: chatId,
-            chatId: chatId,
-            senderId,
-            senderName,
-            senderAvatar,
-            messageText: text,
-            title: senderName,
-            body: text.length > 100 ? text.substring(0, 100) + '...' : text,
-            isRead: false,
-            createdAt: admin.firestore.FieldValue.serverTimestamp(),
-          }));
-
-          const userDoc = await db.collection('users').doc(userId).get();
-          const fcmToken = userDoc.data()?.fcmToken;
-          if (fcmToken) {
-            pushTokens.push({ token: fcmToken, userId });
-          }
-        } else {
+        if (mutedDoc.exists) {
           console.log(`🔇 User ${userId} has muted chat ${chatId}, skipping notification`);
+          continue;
+        }
+
+        // increment не теряет счёт, когда сообщения приходят одновременно
+        updates[`unreadCount.${userId}`] = admin.firestore.FieldValue.increment(1);
+
+        const notificationRef = db.collection('notifications').doc();
+        notifications.push(notificationRef.set({
+          id: notificationRef.id,
+          userId,
+          type: 'message',
+          route: 'chat',
+          entityId: chatId,
+          chatId: chatId,
+          senderId,
+          senderName,
+          senderAvatar,
+          messageText: text,
+          title: senderName,
+          body: preview,
+          isRead: false,
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        }));
+
+        const userDoc = await db.collection('users').doc(userId).get();
+        const fcmToken = userDoc.data()?.fcmToken;
+        if (fcmToken) {
+          pushTokens.push({ token: fcmToken, userId });
         }
       }
 
@@ -941,21 +955,23 @@ exports.onNewMessage = functions.firestore
       await Promise.all(notifications);
 
       for (const { token, userId } of pushTokens) {
+        const badge = await getUnreadTotal(userId);
         await sendPushNotificationHelper(
           token,
           senderName,
-          text.length > 100 ? text.substring(0, 100) + '...' : text,
+          preview,
           'chat',
           chatId,
           senderId,
           senderName,
-          { chatId: chatId }
+          { chatId: chatId },
+          badge
         );
       }
 
       console.log(`✅ Message ${snap.id} processed, sent to ${pushTokens.length} recipients`);
       return null;
-      
+
     } catch (error) {
       console.error(`❌ Error in onNewMessage:`, error);
       return null;
@@ -966,24 +982,24 @@ exports.onNewMessage = functions.firestore
 // 🔥 DELETE USER ACCOUNT
 // ============================================
 exports.deleteUserAccount = functions
-  .runWith({ 
-    enforceAppCheck: false, 
+  .runWith({
+    enforceAppCheck: false,
     timeoutSeconds: 540,
     memory: '1GB',
     secrets: [ALGOLIA_ADMIN_KEY_SECRET]
   })
   .https.onCall(async (data, context) => {
-    const userId = data.userId;
-    
-    console.log(`\n🗑️ ========== STARTING COMPLETE DELETE for user: ${userId} ==========\n`);
-    
-    if (!userId) {
-      throw new functions.https.HttpsError('invalid-argument', 'User ID required');
+    if (!context.auth) {
+      throw new functions.https.HttpsError('unauthenticated', 'Not authenticated');
     }
-    
+    // Удалить можно только свой аккаунт
+    const userId = context.auth.uid;
+
+    console.log(`\n🗑️ ========== STARTING COMPLETE DELETE for user: ${userId} ==========\n`);
+
     const algoliaKey = ALGOLIA_ADMIN_KEY_SECRET.value();
     console.log(`🔑 Algolia key present: ${!!algoliaKey}`);
-    
+
     const results = {
       likes: 0,
       following: 0,
@@ -998,7 +1014,7 @@ exports.deleteUserAccount = functions
       algolia: false,
       userDoc: false
     };
-    
+
     // 1. Удаляем лайки
     try {
       const likesQuery = db.collection('likes').where('userId', '==', userId);
@@ -1007,23 +1023,23 @@ exports.deleteUserAccount = functions
     } catch (e) {
       console.log(`⚠️ Error deleting likes: ${e.message}`);
     }
-    
+
     // 2. Сохраняем списки подписок
     let userFollowingList = [];
     let userFollowersList = [];
-    
+
     try {
       const followingSnapshot = await db.collection('following').doc(userId).collection('userFollowing').get();
       userFollowingList = followingSnapshot.docs.map(doc => doc.id);
       console.log(`📊 User is following ${userFollowingList.length} users`);
-      
+
       const followersSnapshot = await db.collection('followers').doc(userId).collection('userFollowers').get();
       userFollowersList = followersSnapshot.docs.map(doc => doc.id);
       console.log(`📊 User has ${userFollowersList.length} followers`);
     } catch (e) {
       console.log(`⚠️ Error saving follow lists: ${e.message}`);
     }
-    
+
     // 3. Удаляем подписки
     try {
       const followingRef = db.collection('following').doc(userId).collection('userFollowing');
@@ -1032,7 +1048,7 @@ exports.deleteUserAccount = functions
     } catch (e) {
       console.log(`⚠️ Error deleting following: ${e.message}`);
     }
-    
+
     // 4. Удаляем подписчиков
     try {
       const followersRef = db.collection('followers').doc(userId).collection('userFollowers');
@@ -1041,11 +1057,11 @@ exports.deleteUserAccount = functions
     } catch (e) {
       console.log(`⚠️ Error deleting followers: ${e.message}`);
     }
-    
+
     // 5. Обновляем счетчики
     try {
       let cleanedCount = 0;
-      
+
       for (const followingId of userFollowingList) {
         try {
           await db.collection('users').doc(followingId).update({
@@ -1056,7 +1072,7 @@ exports.deleteUserAccount = functions
           console.log(`   ⚠️ Could not update followersCount for ${followingId}: ${e.message}`);
         }
       }
-      
+
       for (const followerId of userFollowersList) {
         try {
           await db.collection('users').doc(followerId).update({
@@ -1067,13 +1083,13 @@ exports.deleteUserAccount = functions
           console.log(`   ⚠️ Could not update followingCount for ${followerId}: ${e.message}`);
         }
       }
-      
+
       results.followsCleaned = cleanedCount;
       console.log(`✅ Cleaned ${results.followsCleaned} follow relationships`);
     } catch (e) {
       console.log(`⚠️ Error cleaning follow relationships: ${e.message}`);
     }
-    
+
     // 6. Удаляем подколлекции пользователя
     const subcollections = ['savedPosts', 'blockedUsers', 'mutedChats', 'userPosts'];
     for (const sub of subcollections) {
@@ -1086,107 +1102,75 @@ exports.deleteUserAccount = functions
         console.log(`⚠️ Error deleting ${sub}: ${e.message}`);
       }
     }
-    
+
     // 7. Удаляем посты и комментарии
+    // BulkWriter сам делит запись на части (в batch лимит 500 операций)
     try {
-      const postsQuery = db.collection('posts').where('userId', '==', userId);
-      let postsDeleted = 0;
-      let commentsDeleted = 0;
-      
-      while (true) {
-        const posts = await postsQuery.limit(400).get();
-        if (posts.empty) break;
-        
-        const batch = db.batch();
-        
-        for (const postDoc of posts.docs) {
-          const comments = await postDoc.ref.collection('comments').get();
-          for (const commentDoc of comments.docs) {
-            batch.delete(commentDoc.ref);
-            commentsDeleted++;
-          }
-          
-          const likes = await db.collection('likes').where('postId', '==', postDoc.id).get();
-          for (const likeDoc of likes.docs) {
-            batch.delete(likeDoc.ref);
-          }
-          
-          const metrics = await postDoc.ref.collection('watch_metrics').get();
-          for (const metricDoc of metrics.docs) {
-            batch.delete(metricDoc.ref);
-          }
-          
-          batch.delete(postDoc.ref);
-          postsDeleted++;
+      const postsSnapshot = await db.collection('posts').where('userId', '==', userId).get();
+      const writer = db.bulkWriter();
+
+      for (const postDoc of postsSnapshot.docs) {
+        const comments = await postDoc.ref.collection('comments').get();
+        for (const commentDoc of comments.docs) {
+          writer.delete(commentDoc.ref);
+          results.postComments++;
         }
-        
-        await batch.commit();
-        await new Promise(resolve => setTimeout(resolve, 100));
+
+        const likes = await db.collection('likes').where('postId', '==', postDoc.id).get();
+        likes.docs.forEach(d => writer.delete(d.ref));
+
+        const metrics = await postDoc.ref.collection('watch_metrics').get();
+        metrics.docs.forEach(d => writer.delete(d.ref));
+
+        writer.delete(postDoc.ref);
+        results.posts++;
       }
-      
-      results.posts = postsDeleted;
-      results.postComments = commentsDeleted;
+
+      await writer.close();
       console.log(`✅ Deleted ${results.posts} posts and ${results.postComments} comments`);
     } catch (e) {
       console.log(`⚠️ Error deleting posts: ${e.message}`);
     }
-    
+
     // 8. Удаляем чаты и сообщения
     try {
-      const chatsQuery = db.collection('chats').where('participants', 'array-contains', userId);
-      let chatsDeleted = 0;
-      let messagesDeleted = 0;
-      
-      while (true) {
-        const chats = await chatsQuery.limit(400).get();
-        if (chats.empty) break;
-        
-        const batch = db.batch();
-        
-        for (const chatDoc of chats.docs) {
-          const messages = await chatDoc.ref.collection('messages').get();
-          for (const msgDoc of messages.docs) {
-            batch.delete(msgDoc.ref);
-            messagesDeleted++;
-          }
-          batch.delete(chatDoc.ref);
-          chatsDeleted++;
+      const chatsSnapshot = await db.collection('chats').where('participants', 'array-contains', userId).get();
+      const writer = db.bulkWriter();
+
+      for (const chatDoc of chatsSnapshot.docs) {
+        const messages = await chatDoc.ref.collection('messages').get();
+        for (const msgDoc of messages.docs) {
+          writer.delete(msgDoc.ref);
+          results.messages++;
         }
-        
-        await batch.commit();
-        await new Promise(resolve => setTimeout(resolve, 100));
+        writer.delete(chatDoc.ref);
+        results.chats++;
       }
-      
-      results.chats = chatsDeleted;
-      results.messages = messagesDeleted;
+
+      await writer.close();
       console.log(`✅ Deleted ${results.chats} chats and ${results.messages} messages`);
     } catch (e) {
       console.log(`⚠️ Error deleting chats: ${e.message}`);
     }
-    
+
     // 9. Удаляем уведомления
     try {
-      let notificationsDeleted = 0;
-      
       const receivedQuery = db.collection('notifications').where('userId', '==', userId);
       const deleted1 = await deleteQueryInBatches(receivedQuery, 400);
-      notificationsDeleted += deleted1;
-      
+
       const sentQuery = db.collection('notifications').where('senderId', '==', userId);
       const deleted2 = await deleteQueryInBatches(sentQuery, 400);
-      notificationsDeleted += deleted2;
-      
-      results.notifications = notificationsDeleted;
+
+      results.notifications = deleted1 + deleted2;
       console.log(`✅ Deleted ${results.notifications} notifications`);
     } catch (e) {
       console.log(`⚠️ Error deleting notifications: ${e.message}`);
     }
-    
+
     // 10. Удаляем из Algolia
     try {
       if (algoliaKey) {
-        const algoliaClient = algoliasearch(ALGOLIA_APP_ID, algoliaKey);
-        const usersIndex = algoliaClient.initIndex("users");
+        const { usersIndex } = initAlgolia(algoliaKey);
         await usersIndex.deleteObject(userId);
         results.algolia = true;
         console.log(`✅ User ${userId} deleted from Algolia`);
@@ -1194,7 +1178,7 @@ exports.deleteUserAccount = functions
     } catch (e) {
       console.log(`⚠️ Algolia error: ${e.message}`);
     }
-    
+
     // 11. Удаляем документ пользователя
     try {
       await db.collection('users').doc(userId).delete();
@@ -1203,33 +1187,11 @@ exports.deleteUserAccount = functions
     } catch (e) {
       console.log(`⚠️ Error deleting user doc: ${e.message}`);
     }
-    
+
     console.log(`\n✅ ========== DELETE COMPLETED FOR ${userId} ==========`);
     console.log(`📊 DELETE SUMMARY:`, results);
-    
-    return { success: true, stats: results };
-  });
 
-// ============================================
-// 🔥 TEST DELETE FUNCTION
-// ============================================
-exports.testDelete = functions
-  .runWith({ enforceAppCheck: false })
-  .https.onCall(async (data, context) => {
-    const userId = data.userId;
-    console.log(`🧪 TEST DELETE for user: ${userId}`);
-    
-    if (!userId) {
-      throw new functions.https.HttpsError('invalid-argument', 'User ID required');
-    }
-    
-    try {
-      const userDoc = await db.collection('users').doc(userId).get();
-      return { success: true, user: userDoc.data()?.username };
-    } catch (error) {
-      console.error('❌ Error:', error);
-      throw error;
-    }
+    return { success: true, stats: results };
   });
 
 // ============================================
@@ -1244,11 +1206,10 @@ exports.onPostCreatedForAlgolia = functions
     const data = snap.data();
     const postId = context.params.postId;
     const algoliaKey = ALGOLIA_ADMIN_KEY_SECRET.value();
-    
+
     const { postsIndex } = initAlgolia(algoliaKey);
     if (!postsIndex) return;
 
-    // ✅ ДОБАВЛЕНЫ ТЕГИ
     const record = {
       objectID: postId,
       caption: data.caption || "",
@@ -1265,7 +1226,7 @@ exports.onPostCreatedForAlgolia = functions
       videoUrl: data.videoUrl || '',
       fitModes: data.fitModes || [],
       imageUrls: data.imageUrls || [],
-      // 🔥🔥🔥 ТЕГИ 🔥🔥🔥
+      // 🔥 ТЕГИ
       tags: data.tags || [],
       linkTags: data.tags || [],
     };
@@ -1287,7 +1248,7 @@ exports.onPostUpdatedForAlgolia = functions
     const oldData = change.before.data();
     const postId = context.params.postId;
     const algoliaKey = ALGOLIA_ADMIN_KEY_SECRET.value();
-    
+
     const { postsIndex } = initAlgolia(algoliaKey);
     if (!postsIndex) return;
 
@@ -1351,10 +1312,10 @@ exports.onPostDeletedForAlgolia = functions
   .onDelete(async (snap, context) => {
     const postId = context.params.postId;
     const algoliaKey = ALGOLIA_ADMIN_KEY_SECRET.value();
-    
+
     const { postsIndex } = initAlgolia(algoliaKey);
     if (!postsIndex) return;
-    
+
     try {
       await postsIndex.deleteObject(postId);
       console.log(`✅ [Algolia] Deleted post: ${postId}`);
@@ -1371,7 +1332,7 @@ exports.onUserCreatedForAlgolia = functions
     const data = snap.data();
     const userId = context.params.userId;
     const algoliaKey = ALGOLIA_ADMIN_KEY_SECRET.value();
-    
+
     const { usersIndex } = initAlgolia(algoliaKey);
     if (!usersIndex) return;
 
@@ -1399,7 +1360,7 @@ exports.onUserUpdatedForAlgolia = functions
     const oldData = change.before.data();
     const userId = context.params.userId;
     const algoliaKey = ALGOLIA_ADMIN_KEY_SECRET.value();
-    
+
     const { usersIndex } = initAlgolia(algoliaKey);
     if (!usersIndex) return;
 
@@ -1422,8 +1383,8 @@ exports.onUserUpdatedForAlgolia = functions
 // 🔥 МАССОВОЕ ОБНОВЛЕНИЕ ТЕГОВ
 // ============================================
 exports.updateAllPostsTagsInAlgolia = functions
-  .runWith({ 
-    enforceAppCheck: false, 
+  .runWith({
+    enforceAppCheck: false,
     secrets: [ALGOLIA_ADMIN_KEY_SECRET],
     timeoutSeconds: 540,
     memory: '1GB'
@@ -1432,33 +1393,32 @@ exports.updateAllPostsTagsInAlgolia = functions
     if (!context.auth) {
       throw new functions.https.HttpsError('unauthenticated', 'Not authenticated');
     }
-    
+
     console.log('🔄 [CF] Mass updating posts with tags in Algolia...');
-    
+
     const algoliaKey = ALGOLIA_ADMIN_KEY_SECRET.value();
     const { postsIndex } = initAlgolia(algoliaKey);
     if (!postsIndex) {
       throw new functions.https.HttpsError('failed-precondition', 'Algolia not initialized');
     }
-    
+
     try {
       const postsSnapshot = await db.collection('posts').get();
       console.log(`📊 [CF] Found ${postsSnapshot.docs.length} posts in Firestore`);
-      
+
       let updated = 0;
       let batch = [];
-      
+
       for (const doc of postsSnapshot.docs) {
         const post = doc.data();
-        const postId = doc.id;
-        
+
         if (post.tags && post.tags.length > 0) {
           batch.push({
-            objectID: postId,
+            objectID: doc.id,
             tags: post.tags,
             linkTags: post.tags,
           });
-          
+
           if (batch.length >= 100) {
             await postsIndex.partialUpdateObjects(batch);
             updated += batch.length;
@@ -1467,15 +1427,15 @@ exports.updateAllPostsTagsInAlgolia = functions
           }
         }
       }
-      
+
       if (batch.length > 0) {
         await postsIndex.partialUpdateObjects(batch);
         updated += batch.length;
       }
-      
+
       console.log(`✅ [CF] Successfully updated ${updated} posts with tags`);
       return { success: true, updated: updated, total: postsSnapshot.docs.length };
-      
+
     } catch (error) {
       console.error(`❌ [CF] Error:`, error);
       throw new functions.https.HttpsError('internal', error.message);
@@ -1490,55 +1450,47 @@ exports.onUserUpdateUpdatePosts = functions
   .runWith({ secrets: [ALGOLIA_ADMIN_KEY_SECRET], timeoutSeconds: 120 })
   .firestore.document('users/{userId}')
   .onUpdate(async (change, context) => {
-    const beforeData = change.before.data();
-    const afterData = change.after.data();
     const userId = context.params.userId;
-    
-    const oldUsername = beforeData.username;
-    const newUsername = afterData.username;
-    
+    const oldUsername = change.before.data().username;
+    const newUsername = change.after.data().username;
+
     if (oldUsername === newUsername) {
-      console.log(`⏭️ [Algolia] Username not changed for user ${userId}`);
       return null;
     }
-    
+
     console.log(`🔄 [Algolia] Username changed for user ${userId}: "${oldUsername}" -> "${newUsername}"`);
-    
+
     const algoliaKey = ALGOLIA_ADMIN_KEY_SECRET.value();
     const { postsIndex } = initAlgolia(algoliaKey);
-    
+
     if (!postsIndex) {
       console.log(`⚠️ [Algolia] Algolia not initialized, skipping`);
       return null;
     }
-    
+
     try {
       const searchResult = await postsIndex.search('', {
         filters: `userId:"${userId}"`,
         hitsPerPage: 1000,
       });
-      
+
       const hits = searchResult.hits;
       console.log(`📡 [Algolia] Found ${hits.length} posts to update for user ${userId}`);
-      
+
       if (hits.length === 0) {
-        console.log(`📭 [Algolia] No posts found for user ${userId}`);
         return null;
       }
-      
-      for (const hit of hits) {
-        await postsIndex.partialUpdateObject({
-          objectID: hit.objectID,
-          userName: newUsername,
-        });
-      }
-      
+
+      await postsIndex.partialUpdateObjects(
+        hits.map(hit => ({ objectID: hit.objectID, userName: newUsername }))
+      );
+
       console.log(`✅ [Algolia] Updated ${hits.length} posts with new username: ${newUsername}`);
-      
+
     } catch (error) {
       console.error(`❌ [Algolia] Error updating posts:`, error);
     }
-    
+
     return null;
   });
 
@@ -1551,49 +1503,45 @@ exports.updateAllUserPostsInAlgolia = functions
     if (!context.auth) {
       throw new functions.https.HttpsError('unauthenticated', 'Not authenticated');
     }
-    
-    const { userId, username, avatarUrl } = data;
-    
-    if (!userId) {
-      throw new functions.https.HttpsError('invalid-argument', 'userId required');
-    }
-    
+
+    // Только свои посты
+    const userId = context.auth.uid;
+    const { username, avatarUrl } = data;
+
     console.log(`🔄 [CF] Force updating all user posts for ${userId} with username: ${username}`);
-    
+
     const algoliaKey = ALGOLIA_ADMIN_KEY_SECRET.value();
     const { usersIndex, postsIndex } = initAlgolia(algoliaKey);
-    
+
     if (!postsIndex || !usersIndex) {
       throw new functions.https.HttpsError('failed-precondition', 'Algolia not initialized');
     }
-    
+
     try {
       await usersIndex.partialUpdateObject({
         objectID: userId,
         username: username || '',
         avatarUrl: avatarUrl || '',
       });
-      
+
       const searchResult = await postsIndex.search('', {
         filters: `userId:"${userId}"`,
         hitsPerPage: 1000,
       });
-      
+
       const hits = searchResult.hits;
       console.log(`📡 [CF] Found ${hits.length} posts to update`);
-      
-      for (const hit of hits) {
-        await postsIndex.partialUpdateObject({
-          objectID: hit.objectID,
-          userName: username,
-          userAvatar: avatarUrl,
-        });
+
+      if (hits.length > 0) {
+        await postsIndex.partialUpdateObjects(
+          hits.map(hit => ({ objectID: hit.objectID, userName: username, userAvatar: avatarUrl }))
+        );
       }
-      
+
       console.log(`✅ [CF] Updated ${hits.length} posts for user ${userId}`);
-      
+
       return { success: true, postsUpdated: hits.length };
-      
+
     } catch (error) {
       console.error(`❌ [CF] Error:`, error);
       throw new functions.https.HttpsError('internal', error.message);
@@ -1606,43 +1554,41 @@ exports.indexExistingUsers = functions
     if (!context.auth) {
       throw new functions.https.HttpsError('unauthenticated', 'Not authenticated');
     }
-    
+
     console.log('🔧 Indexing existing users...');
-    
+
     const algoliaKey = ALGOLIA_ADMIN_KEY_SECRET.value();
     const { usersIndex } = initAlgolia(algoliaKey);
     if (!usersIndex) {
       throw new functions.https.HttpsError('failed-precondition', 'Algolia not initialized');
     }
-    
+
     try {
       const usersSnapshot = await db.collection('users').get();
-      const records = [];
-      
-      for (const doc of usersSnapshot.docs) {
+      const records = usersSnapshot.docs.map(doc => {
         const data = doc.data();
-        records.push({
+        return {
           objectID: doc.id,
           username: data.username || "",
           avatarUrl: data.avatarUrl || "",
           followersCount: data.followersCount || 0,
           bio: data.bio || "",
           createdAt: Date.now(),
-        });
-      }
-      
+        };
+      });
+
       console.log(`📊 Found ${records.length} users to index`);
-      
+
       const batchSize = 100;
       for (let i = 0; i < records.length; i += batchSize) {
         const batch = records.slice(i, i + batchSize);
         await usersIndex.saveObjects(batch);
         console.log(`✅ Indexed ${i + batch.length}/${records.length} users`);
       }
-      
+
       console.log(`✅ Successfully indexed ${records.length} users`);
       return { success: true, count: records.length };
-      
+
     } catch (e) {
       console.error('❌ Error indexing users:', e);
       throw new functions.https.HttpsError('internal', e.message);
@@ -1652,25 +1598,27 @@ exports.indexExistingUsers = functions
 exports.updateUserInAlgolia = functions
   .runWith({ enforceAppCheck: false, secrets: [ALGOLIA_ADMIN_KEY_SECRET] })
   .https.onCall(async (data, context) => {
-    const { userId, username, avatarUrl } = data;
-    
-    if (!userId) {
-      throw new functions.https.HttpsError('invalid-argument', 'userId required');
+    if (!context.auth) {
+      throw new functions.https.HttpsError('unauthenticated', 'Not authenticated');
     }
-    
+
+    // Только свой профиль
+    const userId = context.auth.uid;
+    const { username, avatarUrl } = data;
+
     console.log(`🔄 Updating user ${userId} in Algolia...`);
-    
+
     const algoliaKey = ALGOLIA_ADMIN_KEY_SECRET.value();
     const { usersIndex } = initAlgolia(algoliaKey);
     if (!usersIndex) {
       console.log('⚠️ Algolia not initialized');
       return { success: false, error: 'Algolia not initialized' };
     }
-    
+
     try {
       const userDoc = await db.collection('users').doc(userId).get();
       const userData = userDoc.data() || {};
-      
+
       const record = {
         objectID: userId,
         username: username || userData.username || '',
@@ -1679,12 +1627,12 @@ exports.updateUserInAlgolia = functions
         bio: userData.bio || '',
         updatedAt: Date.now(),
       };
-      
+
       await usersIndex.partialUpdateObject(record, { createIfNotExists: true });
-      
+
       console.log(`✅ User ${userId} updated in Algolia`);
       return { success: true };
-      
+
     } catch (e) {
       console.error('❌ Error updating user in Algolia:', e);
       throw new functions.https.HttpsError('internal', e.message);
