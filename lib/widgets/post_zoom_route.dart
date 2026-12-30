@@ -1,13 +1,12 @@
 // lib/widgets/post_zoom_route.dart
 //
 // Открытие и закрытие поста как в TikTok:
-// пост вырастает из миниатюры, при свайпе вправо едет за пальцем,
-// уменьшается и улетает обратно в свою плитку.
-
-import 'dart:ui' show lerpDouble;
+// пост вырастает из миниатюры. Свайпом вправо его можно схватить
+// в любой точке и таскать пальцем, а отпустить: улетит в свою плитку.
 
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/gestures.dart';
 
 /// Где на экране находится нажатая миниатюра.
 class PostZoom {
@@ -56,10 +55,10 @@ class PostZoomRoute<T> extends PageRoute<T> {
   String? get barrierLabel => null;
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 280);
+  Duration get transitionDuration => const Duration(milliseconds: 180);
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 260);
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 190);
 
   @override
   Widget buildPage(BuildContext context, Animation<double> animation,
@@ -91,6 +90,8 @@ class _PostZoomPageState extends State<_PostZoomPage>
     with SingleTickerProviderStateMixin {
   // насколько страницу оттянули пальцем
   Offset _drag = Offset.zero;
+  // точка, за которую схватили пост
+  Offset _anchor = Offset.zero;
   Offset _releasedFrom = Offset.zero;
 
   // возврат на место, если свайп не доведён
@@ -110,21 +111,41 @@ class _PostZoomPageState extends State<_PostZoomPage>
     super.dispose();
   }
 
-  void _onStart(DragStartDetails details) => _back.stop();
+  // открыт ли первый снимок: тогда свайп вправо закрывает пост
+  bool _atFirstPhoto = true;
+
+  bool _onScroll(ScrollNotification n) {
+    if (n.metrics.axis == Axis.horizontal) {
+      _atFirstPhoto = n.metrics.pixels <= n.metrics.minScrollExtent + 1;
+    } else if (n is ScrollEndNotification && n.depth == 0) {
+      _atFirstPhoto = true; // перелистнули на другой пост
+    }
+    return false;
+  }
+
+  // от левого края закрываем всегда, иначе только с первого фото
+  bool _canClose(Offset start) => start.dx < 24 || _atFirstPhoto;
+
+  void _onStart(DragStartDetails details) {
+    _back.stop();
+    // если поймали пост во время возврата, продолжаем с того же места
+    if (_drag == Offset.zero) _anchor = details.globalPosition;
+  }
 
   void _onUpdate(DragUpdateDetails details) {
     setState(() => _drag += details.delta);
   }
 
   void _onEnd(DragEndDetails details) {
-    final width = MediaQuery.of(context).size.width;
     final velocity = details.velocity.pixelsPerSecond.dx;
-    final far = _drag.dx > width * 0.25;
-    final fast = velocity > 700 && _drag.dx > 0;
+    final far = _drag.dx > 70; // отпустили правее: сворачиваем
+    final fast = velocity > 300 && _drag.dx > 0;
+    final returning = velocity < -300;
 
-    if ((far && velocity > -300) || fast) {
+    if ((far && !returning) || fast) {
       Navigator.of(context).pop();
     } else {
+      // вернули назад: пост разворачивается обратно
       _releaseBack();
     }
   }
@@ -132,17 +153,6 @@ class _PostZoomPageState extends State<_PostZoomPage>
   void _releaseBack() {
     _releasedFrom = _drag;
     _back.forward(from: 0);
-  }
-
-  Widget _dragArea({Widget? child}) {
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onHorizontalDragStart: _onStart,
-      onHorizontalDragUpdate: _onUpdate,
-      onHorizontalDragEnd: _onEnd,
-      onHorizontalDragCancel: _releaseBack,
-      child: child,
-    );
   }
 
   @override
@@ -164,26 +174,39 @@ class _PostZoomPageState extends State<_PostZoomPage>
       builder: (context, page) {
         // и открытие, и закрытие быстрые в начале и мягкие в конце
         final closing = widget.animation.status == AnimationStatus.reverse;
-        final t = (closing ? Curves.easeInCubic : Curves.easeOutCubic)
+        final t = (closing ? Curves.easeInCubic : Curves.easeOutQuart)
             .transform(widget.animation.value);
 
-        // пока тянут пальцем: страница чуть уменьшается и идёт за ним
-        final dx = _drag.dx < 0 ? 0.0 : _drag.dx;
-        final progress = (dx / size.width).clamp(0.0, 1.0);
-        final scale = 1 - 0.3 * progress;
-        final dragged = Rect.fromCenter(
-          center: full.center + Offset(dx, dx > 0 ? _drag.dy * 0.5 : 0),
-          width: size.width * scale,
-          height: size.height * scale,
-        );
+        // пока тянут пальцем: пост уменьшается вокруг точки захвата,
+        // поэтому эта точка всё время остаётся под пальцем
+        // размер зависит в основном от увода вбок, по высоте почти нет
+        final progress = (_drag.dx.abs() / size.width +
+                _drag.dy.abs() / size.height * 0.3)
+            .clamp(0.0, 1.0);
+        final scale = 1 - 0.5 * progress;
+        final dragged = (_anchor * (1 - scale) + _drag) & (size * scale);
 
         final rect = Rect.lerp(origin, dragged, t)!;
-        final radius = lerpDouble(0, 14, (progress * 4).clamp(0.0, 1.0))!;
         // у самой плитки плавно растворяемся
         final opacity = (t / 0.25).clamp(0.0, 1.0);
-        final dim = (t * (0.75 - 0.6 * progress)).clamp(0.0, 1.0);
+        // чем меньше пост, тем светлее профиль под ним
+        final dim = (t * (0.6 - 0.5 * progress)).clamp(0.0, 1.0);
 
-        return Stack(
+        return RawGestureDetector(
+          behavior: HitTestBehavior.translucent,
+          gestures: <Type, GestureRecognizerFactory>{
+            _SwipeRightRecognizer:
+                GestureRecognizerFactoryWithHandlers<_SwipeRightRecognizer>(
+              () => _SwipeRightRecognizer(),
+              (recognizer) => recognizer
+                ..canClose = _canClose
+                ..onStart = _onStart
+                ..onUpdate = _onUpdate
+                ..onEnd = _onEnd
+                ..onCancel = _releaseBack,
+            ),
+          },
+          child: Stack(
           children: [
             Positioned.fill(
               child: ColoredBox(color: Colors.black.withOpacity(dim)),
@@ -192,29 +215,18 @@ class _PostZoomPageState extends State<_PostZoomPage>
               rect: rect,
               child: Opacity(
                 opacity: opacity,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(radius),
+                child: ClipRect(
                   child: FittedBox(
                     fit: BoxFit.cover,
                     clipBehavior: Clip.hardEdge,
                     child: SizedBox(
                       width: size.width,
                       height: size.height,
-                      child: _dragArea(
+                      child: NotificationListener<ScrollNotification>(
+                        onNotification: _onScroll,
                         child: Stack(
                           children: [
                             Positioned.fill(child: page!),
-
-                            // свайп от левого края работает всегда,
-                            // даже на посте с несколькими фото
-                            Positioned(
-                              left: 0,
-                              top: 0,
-                              bottom: 0,
-                              width: 24,
-                              child: _dragArea(),
-                            ),
-
                             Positioned(
                               top: MediaQuery.of(context).padding.top + 4,
                               left: 4,
@@ -239,8 +251,41 @@ class _PostZoomPageState extends State<_PostZoomPage>
               ),
             ),
           ],
+          ),
         );
       },
     );
+  }
+}
+
+/// Забирает свайп вправо раньше, чем его перехватит листалка фото,
+/// а дальше позволяет таскать пост в любую сторону.
+class _SwipeRightRecognizer extends PanGestureRecognizer {
+  late bool Function(Offset start) canClose;
+  Offset? _start;
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    _start = event.position;
+    super.addAllowedPointer(event);
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    final start = _start;
+    if (start != null && event is PointerMoveEvent) {
+      final d = event.position - start;
+      // порог меньше, чем у листалки фото (18), поэтому успеваем первыми
+      if (d.dx > 10 && d.dx > d.dy.abs() * 1.5 && canClose(start)) {
+        _start = null;
+        resolve(GestureDisposition.accepted);
+      } else if (d.distance > 18) {
+        // влево или по вертикали: уступаем ленте и листалке фото
+        _start = null;
+        resolve(GestureDisposition.rejected);
+        return;
+      }
+    }
+    super.handleEvent(event);
   }
 }

@@ -12,6 +12,7 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 
 import 'user_profile_screen.dart';
 import 'post_detail_screen.dart';
+import '../widgets/post_zoom_route.dart';
 import '../widgets/post_item.dart';
 import '../services/follow_service.dart';
 import '../controllers/post_controller.dart';
@@ -271,6 +272,49 @@ class _SearchScreenState extends State<SearchScreen>
     }
   }
 
+  // Заменяет урезанные записи из поиска на полные посты:
+  // со всеми фото карусели и с тегами
+  Future<List<Map<String, dynamic>>> _loadFullPosts(
+      List<Map<String, dynamic>> found) async {
+    final results = await Future.wait(found.map((hit) async {
+      final id = (hit['id'] ?? hit['objectID'])?.toString() ?? '';
+      final fallback = <String, dynamic>{...hit, 'id': id};
+      if (id.isEmpty) return fallback;
+
+      try {
+        final doc = await FirebaseFirestore.instance
+            .collection('posts')
+            .doc(id)
+            .get();
+        if (!doc.exists) return null; // пост уже удалён
+
+        final raw = doc.data()!;
+        final processed = await _postController.getProcessedPost(doc);
+        final full = <String, dynamic>{
+          ...hit,
+          ...raw,
+          if (processed != null) ...processed,
+          'id': id,
+        };
+
+        for (final key in ['imageUrls', 'tags']) {
+          final original = raw[key];
+          final current = full[key];
+          if (original is List &&
+              (current is! List || current.length < original.length)) {
+            full[key] = List.from(original);
+          }
+        }
+        return full;
+      } catch (e) {
+        debugPrint('❌ [SEARCH] Error loading post $id: $e');
+        return fallback;
+      }
+    }));
+
+    return results.whereType<Map<String, dynamic>>().toList();
+  }
+
   Future<void> _performSearch(String query) async {
     if (query.isEmpty) {
       setState(() {
@@ -315,17 +359,14 @@ class _SearchScreenState extends State<SearchScreen>
       final filteredUsers = users.where((user) => user['id'] != currentUserId).toList();
       final filteredPosts = posts.where((post) => post['userId'] != currentUserId).toList();
       
-      final processedPosts = filteredPosts.map((post) {
-        final postMap = Map<String, dynamic>.from(post);
-        
-        if (post['tags'] != null && post['tags'] is List && (post['tags'] as List).isNotEmpty) {
-          postMap['tags'] = List.from(post['tags']);
-        } else {
-          postMap['tags'] = [];
-        }
-        
-        return postMap;
-      }).toList();
+      // в Algolia лежит не всё, поэтому берём полные посты из Firestore
+      final processedPosts = await _loadFullPosts(
+        filteredPosts
+            .map<Map<String, dynamic>>((post) => Map<String, dynamic>.from(post))
+            .toList(),
+      );
+      // пока грузили, могли ввести уже другой запрос
+      if (!mounted || _debouncedSearchQuery != sanitizedQuery) return;
       
       setState(() {
         _users = List<Map<String, dynamic>>.from(filteredUsers);
@@ -464,7 +505,7 @@ class _SearchScreenState extends State<SearchScreen>
     
     await Navigator.push(
       context,
-      MaterialPageRoute(
+      PostZoomRoute(
         builder: (context) => PostDetailScreen(
           posts: updatedPosts,
           initialIndex: index,
@@ -852,8 +893,13 @@ class _SearchScreenState extends State<SearchScreen>
         final isVideo = _isVideoPost(post);
         final isPhoto = !isVideo;
 
-        return GestureDetector(
-          onTap: () => _openPostDetail(index),
+        return Builder(
+          builder: (tileContext) => GestureDetector(
+          onTap: () {
+            // запоминаем плитку, чтобы пост вырос из неё
+            PostZoom.rememberTile(tileContext);
+            _openPostDetail(index);
+          },
           child: Container(
             color: Colors.grey[200],
             child: Stack(
@@ -939,6 +985,7 @@ class _SearchScreenState extends State<SearchScreen>
                   ),
               ],
             ),
+          ),
           ),
         );
       },

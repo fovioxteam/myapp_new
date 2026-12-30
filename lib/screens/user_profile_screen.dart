@@ -25,6 +25,7 @@ import '../services/block_service.dart';
 import '../services/status_bar_service.dart';
 import 'chat_screen.dart';
 import 'post_detail_screen.dart';
+import '../widgets/post_zoom_route.dart';
 import '../extensions/safe_extensions.dart';
 import '../main.dart';
 
@@ -416,7 +417,7 @@ class _UserProfileScreenState extends State<UserProfileScreen>
     
     Navigator.push(
       context,
-      MaterialPageRoute(
+      PostZoomRoute(
         builder: (context) => PostDetailScreen(
           posts: userPosts,
           initialIndex: initialIndex,

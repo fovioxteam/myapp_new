@@ -35,6 +35,7 @@ import '../widgets/user_name_with_badge.dart';
 import '../widgets/avatar_preview.dart'; // ✅ НОВОЕ: предпросмотр аватарки по зажатию
 import 'user_profile_screen.dart';
 import 'post_detail_screen.dart';
+import '../widgets/post_zoom_route.dart';
 import 'guest_profile_screen.dart';
 import '../services/auth_service.dart';
 import '../widgets/empty_state.dart';
@@ -734,7 +735,7 @@ class _ProfileScreenState extends State<ProfileScreen>
     
     Navigator.push(
       context,
-      MaterialPageRoute(
+      PostZoomRoute(
         builder: (context) => PostDetailScreen(
           posts: updatedPosts,
           initialIndex: finalIndex,
