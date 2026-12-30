@@ -8,6 +8,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../widgets/post_item.dart';
 import '../widgets/swipe_to_close.dart';
+import '../widgets/post_zoom_route.dart';
 import '../controllers/post_controller.dart';
 import '../services/recommendation_service.dart';
 import 'feed_screen.dart' show FastPageScrollPhysics;
@@ -268,6 +269,9 @@ class _PostDetailScreenState extends State<PostDetailScreen>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    // из профиля: свайп и стрелку уже даёт PostZoomRoute
+    if (PostZoom.isInside(context)) return _buildContent();
+
     // свайп вправо и стрелка назад
     return SwipeToClose(child: _buildContent());
   }

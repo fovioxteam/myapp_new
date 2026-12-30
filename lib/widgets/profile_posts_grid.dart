@@ -6,6 +6,7 @@ import 'package:get/get.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
 import '../controllers/post_controller.dart';
+import 'post_zoom_route.dart';
 
 class ProfilePostsGrid extends StatelessWidget {
   final String userId;
@@ -144,9 +145,14 @@ class ProfilePostsGrid extends StatelessWidget {
         final isVideo = _isVideoPost(post);
         final isPhoto = !isVideo;
 
-        return GestureDetector(
+        return Builder(
+          builder: (tileContext) => GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: () => onPostTap(postId),
+          onTap: () {
+            // запоминаем плитку, чтобы пост вырос из неё
+            PostZoom.rememberTile(tileContext);
+            onPostTap(postId);
+          },
           child: Container(
             color: Colors.grey[200],
             child: Stack(
@@ -205,6 +211,7 @@ class ProfilePostsGrid extends StatelessWidget {
                   ),
               ],
             ),
+          ),
           ),
         );
       },
