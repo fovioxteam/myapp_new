@@ -29,6 +29,7 @@ import '../models/post_tag.dart';
 import '../widgets/post_tags_overlay.dart';
 import 'user_name_with_badge.dart';
 import 'video_player_widget.dart';
+import 'swipe_to_close.dart';
 
 import '../main.dart';
 
@@ -112,7 +113,7 @@ class PostItem extends StatefulWidget {
 
 class _PostItemState extends State<PostItem>
     with TickerProviderStateMixin, AutomaticKeepAliveClientMixin, SafeActionMixin, RouteAware {
-  
+
   @override
   bool get wantKeepAlive => widget.keepAlive;
 
@@ -152,9 +153,8 @@ class _PostItemState extends State<PostItem>
   final Map<String, String> _avatarCache = {};
   StreamSubscription<bool>? _followSubscription;
   bool _isExpanded = false;
-  bool _isLongPressInProgress = false;
   bool _didCallPostVisible = false;
-  
+
   final Map<int, bool> _showTagsForCarouselIndex = {};
 
   static const String _fallbackImageUrl = 'https://via.placeholder.com/500?text=Image+error';
@@ -162,7 +162,7 @@ class _PostItemState extends State<PostItem>
 
   bool _isCurrentlyVisible = false;
   bool _isRouteVisible = true;
-  
+
   String _cachedUserBadgeType = '';
 
   void _safeSetState(VoidCallback fn) {
@@ -180,15 +180,15 @@ class _PostItemState extends State<PostItem>
     _validateImageUrl();
     _loadFollowStatus();
     _initAnimations();
-    
+
     _isRouteVisible = true;
-    
+
     for (int i = 0; i < _imageUrls.length; i++) {
       _showTagsForCarouselIndex[i] = false;
     }
-    
+
     _cachedUserBadgeType = widget.post['userBadgeType']?.toString() ?? '';
-    
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
       for (int i = 0; i < _imageUrls.length; i++) {
         final url = _imageUrls[i];
@@ -210,7 +210,7 @@ class _PostItemState extends State<PostItem>
   @override
   void dispose() {
     try { MyApp.routeObserver.unsubscribe(this); } catch (e) {}
-    
+
     if (_didCallPostVisible && widget.onPostHidden != null) {
       widget.onPostHidden!.call();
     }
@@ -230,7 +230,7 @@ class _PostItemState extends State<PostItem>
     _likeIconController.dispose();
     _saveIconController.dispose();
     _followAnimationController.dispose();
-    
+
     if (_isCarousel) _carouselController.dispose();
     _avatarCache.clear();
     super.dispose();
@@ -243,7 +243,7 @@ class _PostItemState extends State<PostItem>
 
     if (visible != _isCurrentlyVisible) {
       _isCurrentlyVisible = visible;
-      
+
       if (mounted) setState(() {});
 
       if (visible) {
@@ -273,7 +273,7 @@ class _PostItemState extends State<PostItem>
     if (videoUrl != null && videoUrl.isNotEmpty) return videoUrl;
     return null;
   }
-  
+
   String? _getThumbnailUrl() => widget.post['thumbnailUrl']?.toString();
 
   BoxFit _getFitModeForIndex(int index) {
@@ -500,7 +500,6 @@ class _PostItemState extends State<PostItem>
   }
 
   Future<void> _toggleLike() async {
-    if (_isLongPressInProgress) return;
     if (!mounted || !_canExecuteAction('like')) return;
     if (!AuthService.instance.isLoggedIn) {
       final result = await AuthService.instance.requireAuth();
@@ -521,7 +520,6 @@ class _PostItemState extends State<PostItem>
   }
 
   Future<void> _toggleSave() async {
-    if (_isLongPressInProgress) return;
     if (!mounted || !_canExecuteAction('save')) return;
     if (!AuthService.instance.isLoggedIn) {
       final result = await AuthService.instance.requireAuth();
@@ -562,7 +560,6 @@ class _PostItemState extends State<PostItem>
   }
 
   void _showCommentsSheet() {
-    if (_isLongPressInProgress) return;
     if (!mounted) return;
     if (!AuthService.instance.isLoggedIn) {
       AuthService.instance.requireAuth();
@@ -599,9 +596,51 @@ class _PostItemState extends State<PostItem>
     );
   }
 
+  // ============================================================
+  // ✋ УДЕРЖАНИЕ: потянул = закрыть пост, отпустил на месте = меню
+  // ============================================================
+  SwipeToCloseState? get _closer =>
+      context.findAncestorStateOfType<SwipeToCloseState>();
+
+  void _onHoldStart(LongPressStartDetails details) {
+    HapticFeedback.heavyImpact();
+    final closer = _closer;
+    if (closer == null) {
+      _showPostOptions(); // в ленте всё как раньше
+      return;
+    }
+    closer.start();
+    setState(() => _showTagsForCarouselIndex.updateAll((_, __) => false));
+  }
+
+  void _onHoldMove(LongPressMoveUpdateDetails details) =>
+      _closer?.update(details.offsetFromOrigin);
+
+  void _onHoldEnd(LongPressEndDetails details) {
+    if (_closer?.end(details.velocity) ?? false) _showPostOptions();
+  }
+
+  // прячет элемент, пока пост держат пальцем
+  Widget _hideOnHold(Widget child) {
+    final closer = _closer;
+    if (closer == null) return child;
+    return ValueListenableBuilder<bool>(
+      valueListenable: closer.held,
+      child: child,
+      builder: (context, held, child) => IgnorePointer(
+        ignoring: held,
+        child: AnimatedOpacity(
+          opacity: held ? 0 : 1,
+          duration: const Duration(milliseconds: 150),
+          child: child,
+        ),
+      ),
+    );
+  }
+
   void _handleDoubleTap() {
     if (!mounted) return;
-    if (_postId.isEmpty || _isLongPressInProgress || _showHeartAnimation) return;
+    if (_postId.isEmpty || _showHeartAnimation) return;
     if (_postController.isPostLiked(_postId)) return;
 
     // гость: сразу просим войти, без анимации
@@ -729,15 +768,22 @@ class _PostItemState extends State<PostItem>
       return Container(color: Colors.black, child: const Center(child: Text('Video unavailable', style: TextStyle(color: Colors.white70))));
     }
     final layout = _getVideoLayout(_currentCarouselIndex);
-    return VideoPlayerWidget(
-      videoUrl: videoUrl,
-      showControls: true,
-      isVisible: _isCurrentlyVisible,
-      thumbnailUrl: _getThumbnailUrl(),
-      fit: _getFitModeForIndex(_currentCarouselIndex),
-      sizeLevel: layout.level,
-      panX: layout.panX,
-      panY: layout.panY,
+    Widget player(bool held) => VideoPlayerWidget(
+          videoUrl: videoUrl,
+          showControls: !held,
+          isVisible: _isCurrentlyVisible,
+          thumbnailUrl: _getThumbnailUrl(),
+          fit: _getFitModeForIndex(_currentCarouselIndex),
+          sizeLevel: layout.level,
+          panX: layout.panX,
+          panY: layout.panY,
+        );
+
+    final closer = _closer;
+    if (closer == null) return player(false);
+    return ValueListenableBuilder<bool>(
+      valueListenable: closer.held,
+      builder: (context, held, _) => player(held),
     );
   }
 
@@ -764,16 +810,10 @@ class _PostItemState extends State<PostItem>
     final double bottomPadding = MediaQuery.of(context).padding.bottom + (54 + 16 + 16) - 85;
 
     return GestureDetector(
-      onLongPress: () {
-        HapticFeedback.heavyImpact();
-        _safeSetState(() => _isLongPressInProgress = true);
-        _showPostOptions();
-        Future.delayed(const Duration(milliseconds: 500), () {
-          _safeSetState(() => _isLongPressInProgress = false);
-        });
-      },
+      onLongPressStart: _onHoldStart,
+      onLongPressMoveUpdate: _onHoldMove,
+      onLongPressEnd: _onHoldEnd,
       onDoubleTapDown: (details) {
-        if (_isLongPressInProgress) return;
         final box = context.findRenderObject() as RenderBox?;
         if (box != null) {
           _tapPosition = box.globalToLocal(details.globalPosition);
@@ -788,7 +828,7 @@ class _PostItemState extends State<PostItem>
           children: [
             _buildVideoPlayerContent(),
             _buildTagsOverlay(),
-            Padding(
+            _hideOnHold(Padding(
               padding: EdgeInsets.only(left: 16, right: 16, bottom: bottomPadding),
               child: Stack(
                 children: [
@@ -796,7 +836,7 @@ class _PostItemState extends State<PostItem>
                   Positioned(bottom: (hasCaption ? 2 : 5) + (widget.customBottomPadding ?? 0), right: 0, child: _buildActionButtons()),
                 ],
               ),
-            ),
+            )),
             if (_showHeartAnimation) _buildFlyingHeart(),
           ],
         ),
@@ -811,16 +851,10 @@ class _PostItemState extends State<PostItem>
     final double bottomPadding = MediaQuery.of(context).padding.bottom + (54 + 16 + 16) - 85;
 
     return GestureDetector(
-      onLongPress: () {
-        HapticFeedback.heavyImpact();
-        _safeSetState(() => _isLongPressInProgress = true);
-        _showPostOptions();
-        Future.delayed(const Duration(milliseconds: 500), () {
-          _safeSetState(() => _isLongPressInProgress = false);
-        });
-      },
+      onLongPressStart: _onHoldStart,
+      onLongPressMoveUpdate: _onHoldMove,
+      onLongPressEnd: _onHoldEnd,
       onDoubleTapDown: (details) {
-        if (_isLongPressInProgress) return;
         final box = context.findRenderObject() as RenderBox?;
         if (box != null) _tapPosition = box.globalToLocal(details.globalPosition);
       },
@@ -841,20 +875,20 @@ class _PostItemState extends State<PostItem>
             else isFullScreenMode ? _buildFullImage(imageUrl) : _buildAutoImage(imageUrl),
             Positioned(
               bottom: 0, left: 0, right: 0,
-              child: IgnorePointer(
+              child: _hideOnHold(IgnorePointer(
                 ignoring: true,
                 child: Container(
                   height: 80,
                   decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.bottomCenter, end: Alignment.topCenter, colors: [Colors.black.withOpacity(0.2), Colors.transparent])),
                 ),
-              ),
+              )),
             ),
             if (_isCarousel && _imageUrls.length > 1)
               Positioned(
                 bottom: bottomPadding + 10, left: 0, right: 0,
-                child: IgnorePointer(ignoring: true, child: _buildTikTokIndicators()),
+                child: _hideOnHold(IgnorePointer(ignoring: true, child: _buildTikTokIndicators())),
               ),
-            Padding(
+            _hideOnHold(Padding(
               padding: EdgeInsets.only(left: 16, right: 16, bottom: bottomPadding),
               child: Stack(
                 children: [
@@ -862,7 +896,7 @@ class _PostItemState extends State<PostItem>
                   Positioned(bottom: (hasCaption ? 2 : 5) + (widget.customBottomPadding ?? 0), right: 0, child: _buildActionButtons()),
                 ],
               ),
-            ),
+            )),
             if (_showHeartAnimation) _buildFlyingHeart(),
           ],
         ),
@@ -1071,24 +1105,24 @@ class _PostItemState extends State<PostItem>
   // ============================================================
   Widget _buildUserInfoAndCaption() {
     final postId = widget.post['id']?.toString() ?? '';
-    
+
     return Obx(() {
       final freshPost = _postController.posts[postId] ?? widget.post;
-      
+
       final userName = freshPost['userName'] ?? widget.post['userName'] ?? 'Anonymous';
-      
+
       // 🔥 Аватарка: всегда берем САМУЮ СВЕЖУЮ из freshPost (после updateAvatarInCache)
-      final userAvatar = freshPost['userAvatar']?.toString() 
-          ?? widget.post['userAvatar']?.toString() 
+      final userAvatar = freshPost['userAvatar']?.toString()
+          ?? widget.post['userAvatar']?.toString()
           ?? '';
-      
+
       final userId = freshPost['userId'] ?? widget.post['userId'];
       final caption = freshPost['caption'] ?? widget.post['caption'] ?? '';
       final createdAt = freshPost['createdAt'] ?? widget.post['createdAt'];
-      
+
       // 🔥 Галочка с кэшем
-      final rawBadgeType = freshPost['userBadgeType']?.toString() 
-          ?? widget.post['userBadgeType']?.toString() 
+      final rawBadgeType = freshPost['userBadgeType']?.toString()
+          ?? widget.post['userBadgeType']?.toString()
           ?? '';
       if (rawBadgeType.isNotEmpty) _cachedUserBadgeType = rawBadgeType;
       final hasBadge = _cachedUserBadgeType.isNotEmpty || rawBadgeType.isNotEmpty;
@@ -1317,9 +1351,6 @@ class _PostItemState extends State<PostItem>
 
     final cacheKey = 'photo_$postId';
     if (_previewWidgetCache.containsKey(cacheKey)) return _previewWidgetCache[cacheKey]!;
-
-    final allTags = _getTagsFromPost(widget.post);
-    final tagsForThisImage = allTags.where((tag) => tag.id.contains('_0')).toList();
 
     final cachedWidget = RepaintBoundary(
       key: ValueKey('preview_${postId}_fixed'),
