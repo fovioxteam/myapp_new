@@ -13,12 +13,12 @@ import 'package:phosphor_icons/phosphor_icons.dart';
 import 'user_profile_screen.dart';
 import 'post_detail_screen.dart';
 import '../widgets/post_zoom_route.dart';
+import '../widgets/post_origin_registry.dart';
 import '../widgets/post_item.dart';
 import '../services/follow_service.dart';
 import '../controllers/post_controller.dart';
 import '../services/algolia_service.dart';
 import '../extensions/safe_extensions.dart';
-import '../models/post_tag.dart';
 import '../widgets/post_tags_overlay.dart';
 import '../widgets/empty_state.dart';
 
@@ -127,21 +127,6 @@ class _SearchScreenState extends State<SearchScreen>
     if (videoUrl.isNotEmpty) return true;
     
     return false;
-  }
-
-  List<PostTag> _getTagsFromPost(Map<String, dynamic> post) {
-    final List<PostTag> tags = [];
-    final tagsData = post['tags'] as List? ?? [];
-    for (var tagData in tagsData) {
-      if (tagData is Map<String, dynamic>) {
-        try {
-          tags.add(PostTag.fromJson(tagData));
-        } catch (e) {
-          debugPrint('Error parsing tag: $e');
-        }
-      }
-    }
-    return tags;
   }
 
   Future<void> _loadSearchHistory() async {
@@ -888,104 +873,78 @@ class _SearchScreenState extends State<SearchScreen>
         final post = _posts[index];
         final imageUrl = _getThumbnailUrl(post);
         final postId = post['id']?.toString() ?? '';
-        final tags = _getTagsFromPost(post);
         
         final isVideo = _isVideoPost(post);
         final isPhoto = !isVideo;
 
-        return Builder(
-          builder: (tileContext) => GestureDetector(
-          onTap: () {
-            // запоминаем плитку, чтобы пост вырос из неё
-            PostZoom.rememberTile(tileContext);
-            _openPostDetail(index);
-          },
-          child: Container(
-            color: Colors.grey[200],
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (imageUrl.isNotEmpty && imageUrl.startsWith('http'))
-                  CachedNetworkImage(
-                    key: ValueKey('search_post_${postId}_$imageUrl'),
-                    imageUrl: imageUrl,
-                    fit: BoxFit.cover,
-                    width: double.infinity,
-                    height: double.infinity,
-                    memCacheWidth: 400,
-                    filterQuality: FilterQuality.high,
-                    fadeInDuration: Duration.zero,
-                    fadeOutDuration: Duration.zero,
-                    placeholder: (context, url) => Container(color: Colors.grey[300]),
-                    errorWidget: (context, url, error) => Container(
-                      color: Colors.grey[300],
-                      child: const Center(
-                        child: Icon(PhosphorIconsRegular.image, color: Colors.grey),
-                      ),
-                    ),
-                  )
-                else
-                  Container(
-                    color: Colors.grey[300],
-                    child: const Center(
-                      child: Icon(PhosphorIconsRegular.image, color: Colors.grey),
-                    ),
-                  ),
-
-                if (tags.isNotEmpty)
-                  Positioned(
-                    top: 6,
-                    right: 6,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withOpacity(0.7),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            PhosphorIconsBold.link,
-                            color: Colors.white,
-                            size: 12,
+        // маркер делает ячейку пустой, пока пост из неё открыт
+        return PostOriginMarker(
+          postId: postId,
+          child: Builder(
+            builder: (tileContext) => GestureDetector(
+              onTap: () {
+                // запоминаем плитку и соседние посты: пост вырастет из неё
+                // и вернётся в свою ячейку, даже если пролистать на другой
+                PostZoom.rememberTile(
+                  tileContext,
+                  ids: _posts.map((p) => p['id']?.toString() ?? '').toList(),
+                  thumbnails: _posts.map(_getThumbnailUrl).toList(),
+                  index: index,
+                );
+                _openPostDetail(index);
+              },
+              child: Container(
+                color: Colors.grey[200],
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (imageUrl.isNotEmpty && imageUrl.startsWith('http'))
+                      CachedNetworkImage(
+                        key: ValueKey('search_post_${postId}_$imageUrl'),
+                        imageUrl: imageUrl,
+                        fit: BoxFit.cover,
+                        width: double.infinity,
+                        height: double.infinity,
+                        memCacheWidth: 400,
+                        filterQuality: FilterQuality.high,
+                        fadeInDuration: Duration.zero,
+                        fadeOutDuration: Duration.zero,
+                        placeholder: (context, url) => Container(color: Colors.grey[300]),
+                        errorWidget: (context, url, error) => Container(
+                          color: Colors.grey[300],
+                          child: const Center(
+                            child: Icon(PhosphorIconsRegular.image, color: Colors.grey),
                           ),
-                          const SizedBox(width: 3),
-                          Text(
-                            '${tags.length}',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-
-                if (isPhoto)
-                  Positioned(
-                    top: 8,
-                    left: 8,
-                    child: const Icon(
-                      PhosphorIconsFill.stackSimple,
-                      color: Colors.white,
-                      size: 18,
-                      shadows: [
-                        Shadow(
-                          color: Colors.black45,
-                          blurRadius: 4,
                         ),
-                      ],
-                    ),
-                  ),
-              ],
+                      )
+                    else
+                      Container(
+                        color: Colors.grey[300],
+                        child: const Center(
+                          child: Icon(PhosphorIconsRegular.image, color: Colors.grey),
+                        ),
+                      ),
+
+                    if (isPhoto)
+                      Positioned(
+                        top: 8,
+                        left: 8,
+                        child: const Icon(
+                          PhosphorIconsFill.stackSimple,
+                          color: Colors.white,
+                          size: 18,
+                          shadows: [
+                            Shadow(
+                              color: Colors.black45,
+                              blurRadius: 4,
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             ),
-          ),
           ),
         );
       },

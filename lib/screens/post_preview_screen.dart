@@ -11,6 +11,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:photo_manager/photo_manager.dart';
 import 'package:video_player/video_player.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 
 import '../models/media_types.dart';
 import 'post_caption_screen.dart';
@@ -18,6 +19,7 @@ import '../controllers/post_controller.dart';
 import '../models/post_tag.dart';
 import '../widgets/tag_editor_widget.dart';
 import '../widgets/post_tags_overlay.dart';
+import '../widgets/photo_layout.dart';
 import 'webview_screen.dart';
 
 const int maxTagsPerPost = 10;
@@ -48,10 +50,14 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
   late PageController _pageController;
   int _currentIndex = 0;
 
-  bool _isZoomed = false;
-  final TransformationController _transformationController = TransformationController();
-  final Map<int, BoxFit> _fitModeForIndex = {};
-  final Map<int, Matrix4> _transformations = {};
+  // размер и кадр каждого фото
+  final Map<int, PhotoLayout> _photoLayouts = {};
+  PhotoLayout _photoLayout(int index) =>
+      _photoLayouts[index] ?? const PhotoLayout();
+
+  /// Размер того, что сейчас на экране (видео или текущее фото)
+  double get _currentLevel =>
+      _isVideo ? _sizeLevel : _photoLayout(_currentIndex).level;
 
   final List<PostTag> _tags = [];
   double? _tapX;
@@ -135,25 +141,15 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
 
   /// Подпись и иконка кнопки размера
   String get _fitLabel {
-    if (_isVideo) {
-      if (_sizeLevel <= 0.01) return 'Auto';
-      if (_sizeLevel >= 0.99) return 'Full';
-      return '${(_sizeLevel * 100).round()}%';
-    }
-    return (_fitModeForIndex[_currentIndex] ?? BoxFit.contain) == BoxFit.contain
-        ? 'Auto'
-        : 'Full';
+    if (_currentLevel <= 0.01) return 'Auto';
+    if (_currentLevel >= 0.99) return 'Full';
+    return '${(_currentLevel * 100).round()}%';
   }
 
   IconData get _fitIcon {
-    if (_isVideo) {
-      if (_sizeLevel <= 0.01) return Icons.aspect_ratio;
-      if (_sizeLevel >= 0.99) return Icons.fullscreen;
-      return Icons.zoom_out_map;
-    }
-    return (_fitModeForIndex[_currentIndex] ?? BoxFit.contain) == BoxFit.contain
-        ? Icons.aspect_ratio
-        : Icons.fullscreen;
+    if (_currentLevel <= 0.01) return PhosphorIconsBold.frameCorners;
+    if (_currentLevel >= 0.99) return PhosphorIconsBold.cornersOut;
+    return PhosphorIconsBold.arrowsOut;
   }
 
   /// Код размера видео для fitModes
@@ -181,11 +177,6 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
         });
       });
 
-    for (int i = 0; i < widget.selectedFiles.length; i++) {
-      _fitModeForIndex[i] = BoxFit.contain;
-      _transformations[i] = Matrix4.identity();
-    }
-
     if (_isVideo && widget.selectedFiles.isNotEmpty) {
       _initVideoPlayer();
     }
@@ -201,7 +192,6 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
   void dispose() {
     _animController.dispose();
     _pageController.dispose();
-    _transformationController.dispose();
     _moveTimer?.cancel();
     _videoController?.dispose();
     super.dispose();
@@ -271,7 +261,19 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
   }
 
   void _selectLevel(double level) {
-    if (!_isVideo || !_canResize) return;
+    if (!_isVideo) {
+      final current = _photoLayout(_currentIndex);
+      if ((level - current.level).abs() < 0.01) return;
+      HapticFeedback.selectionClick();
+      setState(() {
+        // в Auto сдвига нет
+        _photoLayouts[_currentIndex] = level <= 0.01
+            ? const PhotoLayout()
+            : PhotoLayout(level, current.panX, current.panY);
+      });
+      return;
+    }
+    if (!_canResize) return;
     if ((level - _sizeLevel).abs() < 0.01) return;
 
     final double fromScale = _renderScale;
@@ -367,42 +369,9 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
     );
   }
 
-  void _toggleFitMode() {
-    if (_isVideo) {
-      // Как раньше: кнопка переключает Auto и Full.
-      // Промежуточные размеры выбираются ступеньками внизу или щипком.
-      _selectLevel(_sizeLevel >= 0.99 ? 0.0 : 1.0);
-      return;
-    }
-
-    setState(() {
-      final currentFit = _fitModeForIndex[_currentIndex] ?? BoxFit.contain;
-
-      if (currentFit == BoxFit.contain) {
-        _fitModeForIndex[_currentIndex] = BoxFit.cover;
-      } else {
-        _fitModeForIndex[_currentIndex] = BoxFit.contain;
-        _transformations[_currentIndex] = Matrix4.identity();
-        _transformationController.value = Matrix4.identity();
-      }
-
-      print('🔄 [PREVIEW] Toggle fit mode for image $_currentIndex: ${_fitModeForIndex[_currentIndex]}');
-    });
-  }
-
-  void _saveTransformation() {
-    _transformations[_currentIndex] = _transformationController.value;
-  }
-
-  void _resetTransformations() {
-    setState(() {
-      _transformations[_currentIndex] = Matrix4.identity();
-      _transformationController.value = Matrix4.identity();
-      _fitModeForIndex[_currentIndex] = BoxFit.contain;
-      _isZoomed = false;
-    });
-    print('🔄 [PREVIEW] Reset transformations for image $_currentIndex');
-  }
+  // Кнопка переключает Auto и Full.
+  // Промежуточные размеры выбираются ступеньками внизу или щипком.
+  void _toggleFitMode() => _selectLevel(_currentLevel >= 0.99 ? 0.0 : 1.0);
 
   void _navigateToCaption() {
     final List<String> fitModes = [];
@@ -411,8 +380,7 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
         fitModes.add(_videoLayoutCode);
         continue;
       }
-      final fit = _fitModeForIndex[i] ?? BoxFit.contain;
-      fitModes.add(fit == BoxFit.contain ? 'contain' : 'cover');
+      fitModes.add(_photoLayout(i).code);
     }
 
     print('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
@@ -524,14 +492,39 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
     }
   }
 
-  Widget _buildMediaItem(File file, BoxFit fitMode, int index) {
-    final tagsForThisImage = _tags.where((tag) => tag.id.contains('_$index')).toList();
+  Widget _buildMediaItem(File file, int index) {
+    final tags = _tags.where((tag) => tag.id.contains('_$index')).toList();
 
-    if (_isVideo) {
-      return _buildVideoItem(file, fitMode, tagsForThisImage);
-    } else {
-      return _buildImageItem(file, fitMode, tagsForThisImage);
-    }
+    if (_isVideo) return _buildVideoItem(tags);
+
+    return PhotoFrame(
+      key: ValueKey(file.path),
+      image: FileImage(file),
+      layout: _photoLayout(index),
+      oneFingerPan: widget.selectedFiles.length == 1,
+      onChanged: (layout) => setState(() => _photoLayouts[index] = layout),
+      overlay: tags.isEmpty ? null : _buildTags(tags),
+    );
+  }
+
+  Widget _buildTags(List<PostTag> tags) {
+    return PostTagsOverlay(
+      tags: tags,
+      isVisible: true,
+      onTagTap: (tag) {
+        print('🔗 [PREVIEW] Tag tapped: ${tag.url}');
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => WebViewScreen(
+              url: tag.url,
+              title: tag.displayName,
+            ),
+          ),
+        );
+      },
+      onTagMoved: _onTagMoved,
+    );
   }
 
   Matrix4 _matrix(Offset offset, double scale) {
@@ -539,7 +532,7 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
         .multiplied(Matrix4.diagonal3Values(scale, scale, 1.0));
   }
 
-  Widget _buildVideoItem(File file, BoxFit fitMode, List<PostTag> tagsForThisImage) {
+  Widget _buildVideoItem(List<PostTag> tagsForThisImage) {
     if (!_isVideoInitialized || _videoController == null) {
       return Container(
         color: Colors.black,
@@ -610,23 +603,7 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
 
                 // Ссылки лежат в координатах экрана и не зависят от размера видео
                 if (tagsForThisImage.isNotEmpty)
-                  PostTagsOverlay(
-                    tags: tagsForThisImage,
-                    isVisible: true,
-                    onTagTap: (tag) {
-                      print('🔗 [PREVIEW] Tag tapped: ${tag.url}');
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => WebViewScreen(
-                            url: tag.url,
-                            title: tag.displayName,
-                          ),
-                        ),
-                      );
-                    },
-                    onTagMoved: _onTagMoved,
-                  ),
+                  _buildTags(tagsForThisImage),
 
                 IgnorePointer(
                   child: Center(
@@ -634,7 +611,7 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
                       opacity: _isVideoPlaying ? 0.0 : 0.7,
                       duration: const Duration(milliseconds: 300),
                       child: Icon(
-                        Icons.play_arrow,
+                        PhosphorIconsFill.play,
                         color: Colors.white.withOpacity(0.6),
                         size: 60,
                       ),
@@ -649,87 +626,7 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
     );
   }
 
-  Widget _buildImageItem(File file, BoxFit fitMode, List<PostTag> tagsForThisImage) {
-    final isFullScreen = fitMode == BoxFit.cover;
-
-    return Container(
-      color: Colors.black,
-      child: isFullScreen
-          ? _buildFullImage(file, tagsForThisImage)
-          : _buildAutoImage(file, tagsForThisImage),
-    );
-  }
-
-  Widget _buildAutoImage(File file, List<PostTag> tagsForThisImage) {
-    return Center(
-      child: AspectRatio(
-        aspectRatio: 9 / 16,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Image.file(
-              file,
-              fit: BoxFit.contain,
-              width: double.infinity,
-              height: double.infinity,
-            ),
-            if (tagsForThisImage.isNotEmpty)
-              PostTagsOverlay(
-                tags: tagsForThisImage,
-                isVisible: true,
-                onTagTap: (tag) {
-                  print('🔗 [PREVIEW] Tag tapped: ${tag.url}');
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => WebViewScreen(
-                        url: tag.url,
-                        title: tag.displayName,
-                      ),
-                    ),
-                  );
-                },
-                onTagMoved: _onTagMoved,
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildFullImage(File file, List<PostTag> tagsForThisImage) {
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        Positioned.fill(
-          child: Image.file(
-            file,
-            fit: BoxFit.cover,
-          ),
-        ),
-        if (tagsForThisImage.isNotEmpty)
-          PostTagsOverlay(
-            tags: tagsForThisImage,
-            isVisible: true,
-            onTagTap: (tag) {
-              print('🔗 [PREVIEW] Tag tapped: ${tag.url}');
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => WebViewScreen(
-                    url: tag.url,
-                    title: tag.displayName,
-                  ),
-                ),
-              );
-            },
-            onTagMoved: _onTagMoved,
-          ),
-      ],
-    );
-  }
-
-  /// Выбор размера видео: 5 шагов от Auto до Full
+  /// Выбор размера: 5 шагов от Auto до Full
   Widget _buildSizeSelector() {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -742,7 +639,7 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
         crossAxisAlignment: CrossAxisAlignment.center,
         children: List.generate(_sizeLevels.length, (i) {
           final double level = _sizeLevels[i];
-          final bool selected = (level - _sizeLevel).abs() < 0.01;
+          final bool selected = (level - _currentLevel).abs() < 0.01;
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () => _selectLevel(level),
@@ -779,18 +676,11 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
               physics: _isVideo ? const NeverScrollableScrollPhysics() : null,
               itemCount: widget.selectedFiles.length,
               onPageChanged: (index) {
-                setState(() {
-                  _currentIndex = index;
-                  _transformationController.value = _transformations[index] ?? Matrix4.identity();
-                  _isZoomed = false;
-                });
+                setState(() => _currentIndex = index);
                 print('📄 [PREVIEW] Page changed to index: $index');
               },
               itemBuilder: (context, index) {
-                final file = widget.selectedFiles[index];
-                final currentFit = _fitModeForIndex[index] ?? BoxFit.contain;
-
-                return _buildMediaItem(file, currentFit, index);
+                return _buildMediaItem(widget.selectedFiles[index], index);
               },
             ),
           ),
@@ -822,7 +712,7 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
                 children: [
                   IconButton(
                     onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.arrow_back, color: Colors.white, size: 28),
+                    icon: const Icon(PhosphorIconsBold.arrowLeft, color: Colors.white, size: 26),
                     splashColor: Colors.transparent,
                     highlightColor: Colors.transparent,
                   ),
@@ -867,7 +757,7 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
             ),
           ),
 
-          // 🔥 ПРАВАЯ ПАНЕЛЬ — ВСЁ БЕЛОЕ, БЕЗ ТЕНИ
+          // 🔥 ПРАВАЯ ПАНЕЛЬ — БЕЛАЯ, С ЛЁГКОЙ ТЕНЬЮ
           Positioned(
             right: 16,
             bottom: 120,
@@ -885,7 +775,7 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
 
                 // Add Link
                 _buildRightIcon(
-                  icon: Icons.link,
+                  icon: PhosphorIconsBold.link,
                   label: 'Link',
                   onTap: () => _onImageTap(0.5, 0.5),
                 ),
@@ -893,7 +783,7 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
                 if (_tags.isNotEmpty) ...[
                   const SizedBox(height: 24),
                   _buildRightIcon(
-                    icon: Icons.local_offer,
+                    icon: PhosphorIconsBold.tag,
                     label: '${_tags.length}',
                     onTap: () {},
                   ),
@@ -902,8 +792,8 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
             ),
           ),
 
-          // Выбор размера видео (только если есть из чего выбирать)
-          if (_isVideo && _isVideoInitialized && _canResize)
+          // Выбор размера (для видео только если есть из чего выбирать)
+          if (!_isVideo || (_isVideoInitialized && _canResize))
             Positioned(
               bottom: 40 + MediaQuery.of(context).padding.bottom,
               left: 0,
@@ -914,7 +804,8 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
           // Индикаторы карусели
           if (widget.selectedFiles.length > 1 && !_isVideo)
             Positioned(
-              bottom: 70,
+              // над выбором размера, чтобы не накладываться
+              bottom: 90 + MediaQuery.of(context).padding.bottom,
               left: 0,
               right: 0,
               child: Center(
@@ -949,7 +840,7 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
     );
   }
 
-  // 🔥 ИКОНКА СПРАВА — БЕЛАЯ, БЕЗ ТЕНИ
+  // 🔥 ИКОНКА СПРАВА — БЕЛАЯ, С ЛЁГКОЙ ТЕНЬЮ
   Widget _buildRightIcon({
     required IconData icon,
     required String label,
@@ -963,7 +854,10 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
           Icon(
             icon,
             color: Colors.white,
-            size: 32,
+            size: 30,
+            shadows: const [
+              Shadow(color: Colors.black54, blurRadius: 6, offset: Offset(0, 1)),
+            ],
           ),
           const SizedBox(height: 4),
           Text(
@@ -972,6 +866,9 @@ class _PostPreviewScreenState extends State<PostPreviewScreen>
               color: Colors.white,
               fontSize: 11,
               fontWeight: FontWeight.w500,
+              shadows: [
+                Shadow(color: Colors.black54, blurRadius: 4, offset: Offset(0, 1)),
+              ],
             ),
           ),
         ],

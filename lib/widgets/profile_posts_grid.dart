@@ -7,6 +7,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 
 import '../controllers/post_controller.dart';
 import 'post_zoom_route.dart';
+import 'post_origin_registry.dart';
 
 class ProfilePostsGrid extends StatelessWidget {
   final String userId;
@@ -145,73 +146,82 @@ class ProfilePostsGrid extends StatelessWidget {
         final isVideo = _isVideoPost(post);
         final isPhoto = !isVideo;
 
-        return Builder(
-          builder: (tileContext) => GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () {
-            // запоминаем плитку, чтобы пост вырос из неё
-            PostZoom.rememberTile(tileContext);
-            onPostTap(postId);
-          },
-          child: Container(
-            color: Colors.grey[200],
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                // ИЗОБРАЖЕНИЕ
-                if (imageUrl.isNotEmpty && imageUrl.startsWith('http'))
-                  CachedNetworkImage(
-                    key: ValueKey('grid_${post['id']}_$imageUrl'),
-                    imageUrl: imageUrl,
-                    fit: BoxFit.cover,
-                    alignment: Alignment.center,
-                    filterQuality: FilterQuality.high,
-                    memCacheWidth: 400,
-                    placeholder: (context, url) => Container(
-                      color: Colors.grey[300],
-                    ),
-                    errorWidget: (context, url, error) {
-                      return Container(
+        // Маркер делает ячейку пустой, пока этот пост открыт
+        return PostOriginMarker(
+          postId: postId,
+          child: Builder(
+            builder: (tileContext) => GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                // запоминаем плитку, чтобы пост вырос из неё и вернулся в неё
+                PostZoom.rememberTile(
+                  tileContext,
+                  ids: posts.map((p) => p['id']?.toString() ?? '').toList(),
+                  thumbnails: posts.map(_getThumbnailUrl).toList(),
+                  index: index,
+                );
+                onPostTap(postId);
+              },
+              child: Container(
+                color: Colors.grey[200],
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    // ИЗОБРАЖЕНИЕ
+                    if (imageUrl.isNotEmpty && imageUrl.startsWith('http'))
+                      CachedNetworkImage(
+                        key: ValueKey('grid_${post['id']}_$imageUrl'),
+                        imageUrl: imageUrl,
+                        fit: BoxFit.cover,
+                        alignment: Alignment.center,
+                        filterQuality: FilterQuality.high,
+                        memCacheWidth: 400,
+                        placeholder: (context, url) => Container(
+                          color: Colors.grey[300],
+                        ),
+                        errorWidget: (context, url, error) {
+                          return Container(
+                            color: Colors.grey[300],
+                            child: const Center(
+                              child: Icon(
+                                Icons.broken_image_outlined,
+                                color: Colors.grey,
+                              ),
+                            ),
+                          );
+                        },
+                      )
+                    else
+                      Container(
                         color: Colors.grey[300],
                         child: const Center(
-                          child: Icon(
-                            Icons.broken_image_outlined,
-                            color: Colors.grey,
-                          ),
+                          child: Icon(Icons.image_not_supported_outlined),
                         ),
-                      );
-                    },
-                  )
-                else
-                  Container(
-                    color: Colors.grey[300],
-                    child: const Center(
-                      child: Icon(Icons.image_not_supported_outlined),
-                    ),
-                  ),
+                      ),
 
-                // ============================================================
-                // 🔥 НОВАЯ ИКОНКА ДЛЯ ФОТО (КАК В ПОИСКЕ)
-                // ============================================================
-                if (isPhoto)
-                  Positioned(
-                    top: 8,
-                    right: 8,
-                    child: const Icon(
-                      CupertinoIcons.square_fill_on_square_fill,
-                      color: Colors.white,
-                      size: 18,
-                      shadows: [
-                        Shadow(
-                          color: Colors.black45,
-                          blurRadius: 4,
+                    // ============================================================
+                    // 🔥 НОВАЯ ИКОНКА ДЛЯ ФОТО (КАК В ПОИСКЕ)
+                    // ============================================================
+                    if (isPhoto)
+                      const Positioned(
+                        top: 8,
+                        right: 8,
+                        child: Icon(
+                          CupertinoIcons.square_fill_on_square_fill,
+                          color: Colors.white,
+                          size: 18,
+                          shadows: [
+                            Shadow(
+                              color: Colors.black45,
+                              blurRadius: 4,
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
-                  ),
-              ],
+                      ),
+                  ],
+                ),
+              ),
             ),
-          ),
           ),
         );
       },

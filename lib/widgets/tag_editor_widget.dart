@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:phosphor_icons/phosphor_icons.dart';
 import '../models/post_tag.dart';
 import '../utils/link_utils.dart';
 
@@ -111,37 +112,69 @@ class _TagEditorWidgetState extends State<TagEditorWidget> {
                 ),
               ),
               const SizedBox(height: 16),
-              TextField(
-                controller: _urlController,
-                onChanged: _onUrlChanged,
-                autofocus: true,
-                decoration: InputDecoration(
-                  hintText: 'Paste link...',
-                  border: const OutlineInputBorder(),
-                  errorText: _errorText,
-                  prefixIcon: const Icon(Icons.link, color: Colors.black),
-                  suffixIcon: _urlController.text.isNotEmpty
-                      ? IconButton(
-                          onPressed: () {
-                            _urlController.clear();
-                            setState(() {
-                              _detectedPlatform = null;
-                              _detectedDisplayName = null;
-                              _errorText = null;
-                            });
-                          },
-                          icon: const Icon(Icons.clear, size: 18, color: Colors.black),
-                        )
-                      : null,
-                  focusedBorder: const OutlineInputBorder(
-                    borderSide: BorderSide(color: Colors.black, width: 1.5),
-                  ),
-                  enabledBorder: const OutlineInputBorder(
-                    borderSide: BorderSide(color: Colors.grey, width: 1.0),
+              // поле ссылки в том же стиле, что и строка поиска
+              Container(
+                height: 44,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEFEFF2),
+                  borderRadius: BorderRadius.circular(22),
+                ),
+                child: TextField(
+                  controller: _urlController,
+                  onChanged: _onUrlChanged,
+                  autofocus: true,
+                  textAlignVertical: TextAlignVertical.center,
+                  cursorColor: Colors.black,
+                  style: const TextStyle(color: Colors.black87, fontSize: 16),
+                  decoration: InputDecoration(
+                    hintText: 'Paste link...',
+                    hintStyle: const TextStyle(color: Colors.black45, fontSize: 16),
+                    filled: false,
+                    isDense: true,
+                    prefixIcon: const Padding(
+                      padding: EdgeInsets.only(left: 14, right: 8),
+                      child: Icon(PhosphorIconsBold.link, color: Colors.black45, size: 20),
+                    ),
+                    prefixIconConstraints:
+                        const BoxConstraints(minWidth: 0, minHeight: 0),
+                    suffixIcon: _urlController.text.isNotEmpty
+                        ? GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {
+                              _urlController.clear();
+                              _onUrlChanged('');
+                            },
+                            child: const Padding(
+                              padding: EdgeInsets.only(left: 8, right: 14),
+                              child: Icon(PhosphorIconsFill.xCircle,
+                                  color: Colors.black38, size: 18),
+                            ),
+                          )
+                        : null,
+                    suffixIconConstraints:
+                        const BoxConstraints(minWidth: 0, minHeight: 0),
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    disabledBorder: InputBorder.none,
+                    errorBorder: InputBorder.none,
+                    focusedErrorBorder: InputBorder.none,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 12),
                   ),
                 ),
-                style: const TextStyle(color: Colors.black),
               ),
+              // ошибка под полем, чтобы не ломать его форму
+              if (_errorText != null)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 14, top: 6),
+                    child: Text(
+                      _errorText!,
+                      style: const TextStyle(color: Colors.red, fontSize: 13),
+                    ),
+                  ),
+                ),
               if (_detectedDisplayName != null && _errorText == null) ...[
                 const SizedBox(height: 8),
                 Container(

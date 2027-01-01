@@ -1,23 +1,48 @@
 // lib/widgets/post_zoom_route.dart
 //
 // Открытие и закрытие поста как в TikTok:
-// пост вырастает из миниатюры. Свайпом вправо его можно схватить
-// в любой точке и таскать пальцем, а отпустить: улетит в свою плитку.
+// пост вырастает из миниатюры, а на её месте в сетке остаётся пустая ячейка.
+// Свайпом вправо пост можно схватить и таскать пальцем, а отпустить:
+// пост сразу выключается, и обложка мгновенно встаёт в свою ячейку.
 
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/gestures.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 
-/// Где на экране находится нажатая миниатюра.
+import 'post_origin_registry.dart';
+
+/// Где на экране находится нажатая миниатюра и какие посты в сетке.
 class PostZoom {
+  /// true, пока пост тянут пальцем: видео слушает это и встаёт на паузу
+  static final ValueNotifier<bool> dragging = ValueNotifier(false);
+
   static Rect? _origin;
+  static List<String> _ids = const [];
+  static List<String> _thumbnails = const [];
+  static int _index = 0;
 
   /// Вызывать в onTap плитки, с context самой плитки.
-  static void rememberTile(BuildContext context) {
+  static void rememberTile(
+    BuildContext context, {
+    List<String> ids = const [],
+    List<String> thumbnails = const [],
+    int index = 0,
+  }) {
     final box = context.findRenderObject();
     if (box is RenderBox && box.hasSize) {
       _origin = box.localToGlobal(Offset.zero) & box.size;
     }
+    _ids = ids;
+    _thumbnails = thumbnails;
+    _index = index;
+  }
+
+  static void _clear() {
+    _origin = null;
+    _ids = const [];
+    _thumbnails = const [];
+    _index = 0;
   }
 
   /// true, если экран открыт этим переходом.
@@ -34,12 +59,71 @@ class _PostZoomScope extends InheritedWidget {
 
 /// Используется вместо MaterialPageRoute.
 class PostZoomRoute<T> extends PageRoute<T> {
-  PostZoomRoute({required this.builder}) : origin = PostZoom._origin {
-    PostZoom._origin = null;
+  PostZoomRoute({required this.builder})
+      : origin = PostZoom._origin,
+        postIds = PostZoom._ids,
+        thumbnails = PostZoom._thumbnails,
+        _index = PostZoom._index {
+    PostZoom._clear();
   }
 
   final WidgetBuilder builder;
   final Rect? origin;
+  final List<String> postIds;
+  final List<String> thumbnails;
+
+  /// Номер поста, который сейчас на экране
+  int _index;
+
+  String? get _currentId =>
+      _index >= 0 && _index < postIds.length ? postIds[_index] : null;
+
+  String get _currentThumbnail =>
+      _index >= 0 && _index < thumbnails.length ? thumbnails[_index] : '';
+
+  /// true, пока ячейка текущего поста пустая
+  bool _cellHidden = false;
+
+  /// Пролистали на другой пост: пустой становится уже его ячейка
+  void _showPost(int index) {
+    if (index == _index || index < 0 || index >= postIds.length) return;
+    final old = _currentId;
+    _index = index;
+    if (!_cellHidden) return;
+    PostOriginRegistry.hide(postIds[index]);
+    if (old != null) PostOriginRegistry.unhide(old);
+  }
+
+  // Ячейка пустеет и возвращается, только пока пост ещё накрывает её собой,
+  // поэтому самого переключения не видно (нет моргания)
+  void _syncCell() {
+    final id = _currentId;
+    if (id == null) return;
+    final hide = controller!.value > 0.1;
+    if (hide == _cellHidden) return;
+    _cellHidden = hide;
+    if (hide) {
+      PostOriginRegistry.hide(id);
+    } else {
+      PostOriginRegistry.unhide(id);
+    }
+  }
+
+  @override
+  void install() {
+    super.install();
+    controller!.addListener(_syncCell);
+  }
+
+  // запасной случай: экран убрали без анимации
+  @override
+  void dispose() {
+    final id = _currentId;
+    if (_cellHidden && id != null) PostOriginRegistry.unhide(id);
+    // в микрозадаче: из dispose обновлять экран нельзя
+    Future.microtask(() => PostZoom.dragging.value = false);
+    super.dispose();
+  }
 
   // прозрачный маршрут: под постом виден профиль
   @override
@@ -55,17 +139,18 @@ class PostZoomRoute<T> extends PageRoute<T> {
   String? get barrierLabel => null;
 
   @override
-  Duration get transitionDuration => const Duration(milliseconds: 180);
+  Duration get transitionDuration => const Duration(milliseconds: 120);
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 190);
+  // без анимации закрытия: как в TikTok, обложка появляется сразу
+  Duration get reverseTransitionDuration => Duration.zero;
 
   @override
   Widget buildPage(BuildContext context, Animation<double> animation,
       Animation<double> secondaryAnimation) {
     return _PostZoomPage(
+      route: this,
       animation: animation,
-      origin: origin,
       child: _PostZoomScope(child: Builder(builder: builder)),
     );
   }
@@ -73,13 +158,13 @@ class PostZoomRoute<T> extends PageRoute<T> {
 
 class _PostZoomPage extends StatefulWidget {
   const _PostZoomPage({
+    required this.route,
     required this.animation,
-    required this.origin,
     required this.child,
   });
 
+  final PostZoomRoute<dynamic> route;
   final Animation<double> animation;
-  final Rect? origin;
   final Widget child;
 
   @override
@@ -94,10 +179,13 @@ class _PostZoomPageState extends State<_PostZoomPage>
   Offset _anchor = Offset.zero;
   Offset _releasedFrom = Offset.zero;
 
+  // ячейка, в которую пост должен «сесть»
+  late Rect? _target = widget.route.origin;
+
   // возврат на место, если свайп не доведён
   late final AnimationController _back = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 220),
+    duration: const Duration(milliseconds: 130),
   )..addListener(() {
       setState(() {
         _drag = Offset.lerp(_releasedFrom, Offset.zero,
@@ -115,12 +203,24 @@ class _PostZoomPageState extends State<_PostZoomPage>
   bool _atFirstPhoto = true;
 
   bool _onScroll(ScrollNotification n) {
-    if (n.metrics.axis == Axis.horizontal) {
-      _atFirstPhoto = n.metrics.pixels <= n.metrics.minScrollExtent + 1;
-    } else if (n is ScrollEndNotification && n.depth == 0) {
-      _atFirstPhoto = true; // перелистнули на другой пост
+    final metrics = n.metrics;
+    if (metrics.axis == Axis.horizontal) {
+      _atFirstPhoto = metrics.pixels <= metrics.minScrollExtent + 1;
+    } else if (n is ScrollEndNotification) {
+      if (n.depth == 0) _atFirstPhoto = true; // перелистнули на другой пост
+      if (metrics is PageMetrics) {
+        _onPost(metrics.page?.round() ?? 0);
+      }
     }
     return false;
+  }
+
+  void _onPost(int index) {
+    final route = widget.route;
+    if (index == route._index || index >= route.postIds.length) return;
+    route._showPost(index);
+    // null, если ячейка сейчас за пределами экрана
+    setState(() => _target = PostOriginRegistry.rectOf(route.postIds[index]));
   }
 
   // от левого края закрываем всегда, иначе только с первого фото
@@ -128,6 +228,7 @@ class _PostZoomPageState extends State<_PostZoomPage>
 
   void _onStart(DragStartDetails details) {
     _back.stop();
+    PostZoom.dragging.value = true; // видео на паузу
     // если поймали пост во время возврата, продолжаем с того же места
     if (_drag == Offset.zero) _anchor = details.globalPosition;
   }
@@ -138,8 +239,8 @@ class _PostZoomPageState extends State<_PostZoomPage>
 
   void _onEnd(DragEndDetails details) {
     final velocity = details.velocity.pixelsPerSecond.dx;
-    final far = _drag.dx > 70; // отпустили правее: сворачиваем
-    final fast = velocity > 300 && _drag.dx > 0;
+    final far = _drag.dx > 40; // отпустили правее: сворачиваем
+    final fast = velocity > 200 && _drag.dx > 0;
     final returning = velocity < -300;
 
     if ((far && !returning) || fast) {
@@ -151,6 +252,7 @@ class _PostZoomPageState extends State<_PostZoomPage>
   }
 
   void _releaseBack() {
+    PostZoom.dragging.value = false; // вернули пост: видео играет дальше
     _releasedFrom = _drag;
     _back.forward(from: 0);
   }
@@ -160,13 +262,15 @@ class _PostZoomPageState extends State<_PostZoomPage>
     final size = MediaQuery.of(context).size;
     final full = Offset.zero & size;
 
-    // если миниатюра неизвестна, вырастаем из центра экрана
-    final origin = widget.origin ??
+    final hasCell = _target != null;
+    // если ячейка неизвестна, уменьшаемся в центр экрана
+    final origin = _target ??
         Rect.fromCenter(
           center: full.center,
           width: size.width * 0.3,
           height: size.height * 0.3,
         );
+    final thumbnail = widget.route._currentThumbnail;
 
     return AnimatedBuilder(
       animation: widget.animation,
@@ -183,12 +287,15 @@ class _PostZoomPageState extends State<_PostZoomPage>
         final progress = (_drag.dx.abs() / size.width +
                 _drag.dy.abs() / size.height * 0.3)
             .clamp(0.0, 1.0);
-        final scale = 1 - 0.5 * progress;
+        final scale = 1 - 0.65 * progress;
         final dragged = (_anchor * (1 - scale) + _drag) & (size * scale);
 
         final rect = Rect.lerp(origin, dragged, t)!;
-        // у самой плитки плавно растворяемся
-        final opacity = (t / 0.25).clamp(0.0, 1.0);
+        // пост не гаснет, а садится в ячейку; гаснет, только если ячейки нет
+        final opacity = hasCell ? 1.0 : (t / 0.25).clamp(0.0, 1.0);
+        // у самой ячейки пост плавно превращается в её картинку
+        final thumbOpacity =
+            hasCell && thumbnail.isNotEmpty ? (1 - t / 0.35).clamp(0.0, 1.0) : 0.0;
         // чем меньше пост, тем светлее профиль под ним
         final dim = (t * (0.6 - 0.5 * progress)).clamp(0.0, 1.0);
 
@@ -207,50 +314,68 @@ class _PostZoomPageState extends State<_PostZoomPage>
             ),
           },
           child: Stack(
-          children: [
-            Positioned.fill(
-              child: ColoredBox(color: Colors.black.withOpacity(dim)),
-            ),
-            Positioned.fromRect(
-              rect: rect,
-              child: Opacity(
-                opacity: opacity,
-                child: ClipRect(
-                  child: FittedBox(
-                    fit: BoxFit.cover,
-                    clipBehavior: Clip.hardEdge,
-                    child: SizedBox(
-                      width: size.width,
-                      height: size.height,
-                      child: NotificationListener<ScrollNotification>(
-                        onNotification: _onScroll,
-                        child: Stack(
-                          children: [
-                            Positioned.fill(child: page!),
-                            Positioned(
-                              top: MediaQuery.of(context).padding.top + 4,
-                              left: 4,
-                              child: IconButton(
-                                onPressed: () => Navigator.of(context).pop(),
-                                icon: const Icon(
-                                  CupertinoIcons.chevron_back,
-                                  color: Colors.white,
-                                  size: 28,
-                                  shadows: [
-                                    Shadow(color: Colors.black54, blurRadius: 6),
-                                  ],
-                                ),
+            children: [
+              Positioned.fill(
+                child: ColoredBox(color: Colors.black.withOpacity(dim)),
+              ),
+              Positioned.fromRect(
+                rect: rect,
+                child: Opacity(
+                  opacity: opacity,
+                  child: ClipRect(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        FittedBox(
+                          fit: BoxFit.cover,
+                          clipBehavior: Clip.hardEdge,
+                          child: SizedBox(
+                            width: size.width,
+                            height: size.height,
+                            child: NotificationListener<ScrollNotification>(
+                              onNotification: _onScroll,
+                              child: Stack(
+                                children: [
+                                  Positioned.fill(child: page!),
+                                  Positioned(
+                                    top: MediaQuery.of(context).padding.top + 4,
+                                    left: 4,
+                                    child: IconButton(
+                                      onPressed: () => Navigator.of(context).pop(),
+                                      icon: const Icon(
+                                        CupertinoIcons.chevron_back,
+                                        color: Colors.white,
+                                        size: 28,
+                                        shadows: [
+                                          Shadow(color: Colors.black54, blurRadius: 6),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                          ],
+                          ),
                         ),
-                      ),
+                        if (thumbOpacity > 0)
+                          IgnorePointer(
+                            child: Opacity(
+                              opacity: thumbOpacity,
+                              child: CachedNetworkImage(
+                                imageUrl: thumbnail,
+                                fit: BoxFit.cover,
+                                memCacheWidth: 400,
+                                fadeInDuration: Duration.zero,
+                                fadeOutDuration: Duration.zero,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
           ),
         );
       },

@@ -10,6 +10,8 @@ import 'package:flutter_spinkit/flutter_spinkit.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
+import 'post_zoom_route.dart';
+
 class VideoPlayerWidget extends StatefulWidget {
   final String videoUrl;
   final bool showControls;
@@ -51,6 +53,8 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
   bool _isInitialized = false;
   bool _isPlaying = false;
   bool _isPausedByUser = false;
+  // пауза из-за того, что пост тянут пальцем
+  bool _pausedByDrag = false;
 
   // ============================================================
   // 🔥 ЩИПОК ЗРИТЕЛЯ (как в Instagram / TikTok)
@@ -107,8 +111,24 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
         });
       });
 
+    PostZoom.dragging.addListener(_onPostDrag);
     _resolveThumbSize();
     _initVideo();
+  }
+
+  // Тянут пост: пауза на том же кадре. Вернули на место: играем дальше.
+  void _onPostDrag() {
+    if (_controller == null || !_isInitialized) return;
+
+    if (PostZoom.dragging.value) {
+      if (widget.isVisible && _controller!.value.isPlaying) {
+        _pausedByDrag = true;
+        _controller!.pause();
+      }
+    } else if (_pausedByDrag) {
+      _pausedByDrag = false;
+      if (widget.isVisible && !_isPausedByUser) _controller!.play();
+    }
   }
 
   @override
@@ -173,7 +193,8 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
     } else {
       // ⏸️ Пост ушёл — пауза и сброс в начало. _isPausedByUser НЕ трогаем!
       _controller!.pause();
-      _controller!.seekTo(Duration.zero);
+      // пока пост тянут, в начало не перематываем
+      if (!PostZoom.dragging.value) _controller!.seekTo(Duration.zero);
       if (mounted) setState(() => _isPlaying = false);
     }
   }
@@ -224,7 +245,12 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
         _isPlaying = shouldPlay;
       });
       if (shouldPlay) {
-        unawaited(controller.play());
+        // видео догрузилось, пока пост тянут: запустим, когда отпустят
+        if (PostZoom.dragging.value) {
+          _pausedByDrag = true;
+        } else {
+          unawaited(controller.play());
+        }
       }
 
       // Докачиваем в кэш уже ПОСЛЕ старта воспроизведения (если файла там ещё нет)
@@ -370,6 +396,7 @@ class _VideoPlayerWidgetState extends State<VideoPlayerWidget>
   @override
   void dispose() {
     print('🗑️ [VIDEO] Disposing widget state');
+    PostZoom.dragging.removeListener(_onPostDrag);
     _disposeThumbListener();
     _backCtrl.dispose();
     _disposeAndReset();
