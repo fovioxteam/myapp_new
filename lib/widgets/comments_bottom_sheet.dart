@@ -19,8 +19,12 @@ class CommentsBottomSheet extends StatefulWidget {
   final String postOwnerId;
   final String postImageUrl;
 
+  /// Сообщает высоту шторки, чтобы пост мог подвинуться над ней
+  final ValueChanged<double>? onHeightChanged;
+
   const CommentsBottomSheet({
     super.key,
+    this.onHeightChanged,
     required this.photoId,
     required this.postOwnerId,
     required this.postImageUrl,
@@ -511,7 +515,13 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
         builder: (context, scrollController) {
           _listController = scrollController;
 
-          return Container(
+          return LayoutBuilder(builder: (context, sheet) {
+            // сразу после кадра: во время построения менять другой экран нельзя
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) widget.onHeightChanged?.call(sheet.maxHeight);
+            });
+
+            return Container(
             decoration: const BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
@@ -687,6 +697,7 @@ class _CommentsBottomSheetState extends State<CommentsBottomSheet> {
               ],
             ),
           );
+          });
         },
       ),
     );

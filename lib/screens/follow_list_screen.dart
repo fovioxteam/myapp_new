@@ -56,12 +56,6 @@ class _FollowListScreenState extends State<FollowListScreen> {
     super.initState();
     _currentUserId = _auth.currentUser?.uid;
     _loadUsers();
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _searchFocusNode.requestFocus();
-      }
-    });
   }
 
   @override

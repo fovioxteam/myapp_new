@@ -3,7 +3,7 @@
 // Открытие и закрытие поста как в TikTok:
 // пост вырастает из миниатюры, а на её месте в сетке остаётся пустая ячейка.
 // Свайпом вправо пост можно схватить и таскать пальцем, а отпустить:
-// пост сразу выключается, и обложка мгновенно встаёт в свою ячейку.
+// пост плавно сворачивается в свою ячейку.
 
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
@@ -142,8 +142,8 @@ class PostZoomRoute<T> extends PageRoute<T> {
   Duration get transitionDuration => const Duration(milliseconds: 120);
 
   @override
-  // без анимации закрытия: как в TikTok, обложка появляется сразу
-  Duration get reverseTransitionDuration => Duration.zero;
+  // скорость сворачивания в ячейку: больше число, медленнее анимация
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 250);
 
   @override
   Widget buildPage(BuildContext context, Animation<double> animation,

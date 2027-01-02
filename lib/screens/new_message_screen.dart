@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_analytics/firebase_analytics.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -56,10 +57,6 @@ class _NewMessageScreenState extends State<NewMessageScreen> {
       );
       _controller.initializeNewMessage(widget.currentUserId);
     }
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _searchFocusNode.requestFocus();
-    });
   }
 
   @override
@@ -355,53 +352,67 @@ class _NewMessageScreenState extends State<NewMessageScreen> {
                   ],
                 ),
               )
-            : RefreshIndicator(
-                onRefresh: () => _controller.initializeNewMessage(widget.currentUserId),
-                child: ListView.builder(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  itemCount: users.length,
-                  itemBuilder: (context, index) {
-                    final user = users[index];
-                    final isSelected = _controller.selectedUserIds.contains(user['id']);
+            // такое же обновление, как на экране Messages
+            : CustomScrollView(
+                physics: const BouncingScrollPhysics(
+                  parent: AlwaysScrollableScrollPhysics(),
+                ),
+                slivers: [
+                  CupertinoSliverRefreshControl(
+                    onRefresh: () async {
+                      await _controller.initializeNewMessage(widget.currentUserId);
+                    },
+                  ),
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    sliver: SliverList(
+                      delegate: SliverChildBuilderDelegate(
+                        childCount: users.length,
+                        (context, index) {
+                          final user = users[index];
+                          final isSelected = _controller.selectedUserIds.contains(user['id']);
                     
-                    return Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(12),
-                        color: Colors.white,
-                      ),
-                      child: ListTile(
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                        leading: _buildAvatar(user['avatarUrl'] ?? ''),
-                        title: Text(
-                          user['username'] ?? 'Unknown',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w500,
-                            color: Colors.black,
-                            fontSize: 16,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        trailing: _controller.selectedUserIds.isNotEmpty
-                            ? Checkbox(
-                                value: isSelected,
-                                onChanged: (selected) => _controller.toggleUserSelection(user['id']),
-                                activeColor: Colors.black,
-                                checkColor: Colors.white,
-                              )
-                            : null,
-                        onTap: () {
-                          if (_controller.selectedUserIds.isNotEmpty) {
-                            _controller.toggleUserSelection(user['id']);
-                          } else {
-                            _openChatWithUser(user);
-                          }
+                          return Container(
+                            margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(12),
+                              color: Colors.white,
+                            ),
+                            child: ListTile(
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                              leading: _buildAvatar(user['avatarUrl'] ?? ''),
+                              title: Text(
+                                user['username'] ?? 'Unknown',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w500,
+                                  color: Colors.black,
+                                  fontSize: 16,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              trailing: _controller.selectedUserIds.isNotEmpty
+                                  ? Checkbox(
+                                      value: isSelected,
+                                      onChanged: (selected) => _controller.toggleUserSelection(user['id']),
+                                      activeColor: Colors.black,
+                                      checkColor: Colors.white,
+                                    )
+                                  : null,
+                              onTap: () {
+                                if (_controller.selectedUserIds.isNotEmpty) {
+                                  _controller.toggleUserSelection(user['id']);
+                                } else {
+                                  _openChatWithUser(user);
+                                }
+                              },
+                            ),
+                          );
                         },
                       ),
-                    );
-                  },
-                ),
+                    ),
+                  ),
+                ],
               ),
       );
     });

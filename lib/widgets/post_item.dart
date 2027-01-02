@@ -29,6 +29,7 @@ import '../models/post_tag.dart';
 import '../widgets/post_tags_overlay.dart';
 import 'user_name_with_badge.dart';
 import 'video_player_widget.dart';
+import 'photo_layout.dart';
 import 'swipe_to_close.dart';
 
 import '../main.dart';
@@ -130,6 +131,10 @@ class _PostItemState extends State<PostItem>
   late AnimationController _likeIconController;
   late AnimationController _saveIconController;
   late AnimationController _followAnimationController;
+  // открытие комментариев: им же двигается шторка и уменьшается пост
+  late AnimationController _commentsController;
+  // текущая высота шторки комментариев
+  final ValueNotifier<double> _commentsHeight = ValueNotifier(0);
 
   late Animation<double> _likeIconScale;
   late Animation<double> _saveIconScale;
@@ -230,6 +235,8 @@ class _PostItemState extends State<PostItem>
     _likeIconController.dispose();
     _saveIconController.dispose();
     _followAnimationController.dispose();
+    _commentsController.dispose();
+    _commentsHeight.dispose();
 
     if (_isCarousel) _carouselController.dispose();
     _avatarCache.clear();
@@ -333,6 +340,12 @@ class _PostItemState extends State<PostItem>
     _saveIconScale = Tween<double>(begin: 1.0, end: 1.2).animate(CurvedAnimation(parent: _saveIconController, curve: Curves.easeOut));
 
     _followAnimationController = AnimationController(vsync: this, duration: const Duration(milliseconds: 200));
+
+    _commentsController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 220),
+      reverseDuration: const Duration(milliseconds: 180),
+    );
   }
 
   void _initializeCarousel() {
@@ -567,16 +580,68 @@ class _PostItemState extends State<PostItem>
     }
     final postId = widget.post['id']?.toString() ?? '';
     if (postId.isEmpty) return;
+    _commentsHeight.value = MediaQuery.of(context).size.height * 0.6;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
+      barrierColor: Colors.transparent, // пост сверху не затемняем
+      transitionAnimationController: _commentsController,
       builder: (context) => CommentsBottomSheet(
+        onHeightChanged: (height) {
+          if (mounted) _commentsHeight.value = height;
+        },
         photoId: postId,
         postOwnerId: widget.post['userId']?.toString() ?? '',
         postImageUrl: _getCurrentImageUrl(),
       ),
     ).then((_) => _safeSetState(() {}));
+  }
+
+  // ============================================================
+  // 💬 Как в TikTok: шторка комментариев выталкивает пост наверх,
+  // и он уменьшается, чтобы целиком помещаться над ней
+  // ============================================================
+  Widget _pushedByComments(Widget media) {
+    return LayoutBuilder(
+      builder: (context, constraints) => AnimatedBuilder(
+        animation: Listenable.merge([_commentsController, _commentsHeight]),
+        child: media,
+        builder: (itemContext, child) {
+          // та же кривая, по которой Flutter выдвигает шторку
+          final p = const Cubic(0.0, 0.0, 0.2, 1.0)
+              .transform(_commentsController.value);
+          var scale = 1.0;
+          var top = 0.0;
+
+          if (p > 0) {
+            final screen = MediaQuery.of(this.context);
+            final box = this.context.findRenderObject();
+            final itemTop = box is RenderBox && box.attached && box.hasSize
+                ? box.localToGlobal(Offset.zero).dy
+                : 0.0;
+            // свободное место между статус-баром и шторкой
+            final free = screen.size.height -
+                _commentsHeight.value -
+                itemTop -
+                screen.padding.top;
+            final target = (free / constraints.maxHeight).clamp(0.0, 1.0);
+            scale = 1 + (target - 1) * p;
+            top = screen.padding.top * p;
+          }
+
+          // обёртки есть всегда, чтобы видео не пересоздавалось
+          return Transform.translate(
+            offset: Offset(0, top),
+            child: Transform.scale(
+              scale: scale,
+              alignment: Alignment.topCenter,
+              child: child,
+            ),
+          );
+        },
+      ),
+    );
   }
 
   void _showPostOptions() {
@@ -620,8 +685,12 @@ class _PostItemState extends State<PostItem>
     if (_closer?.end(details.velocity) ?? false) _showPostOptions();
   }
 
-  // прячет элемент, пока пост держат пальцем
-  Widget _hideOnHold(Widget child) {
+  // прячет элемент, пока пост держат пальцем или открыты комментарии
+  Widget _hideOnHold(Widget content) {
+    final Widget child = FadeTransition(
+      opacity: ReverseAnimation(_commentsController),
+      child: content,
+    );
     final closer = _closer;
     if (closer == null) return child;
     return ValueListenableBuilder<bool>(
@@ -826,8 +895,13 @@ class _PostItemState extends State<PostItem>
         child: Stack(
           fit: StackFit.expand,
           children: [
-            _buildVideoPlayerContent(),
-            _buildTagsOverlay(),
+            _pushedByComments(Stack(
+              fit: StackFit.expand,
+              children: [
+                _buildVideoPlayerContent(),
+                _buildTagsOverlay(),
+              ],
+            )),
             _hideOnHold(Padding(
               padding: EdgeInsets.only(left: 16, right: 16, bottom: bottomPadding),
               child: Stack(
@@ -871,8 +945,15 @@ class _PostItemState extends State<PostItem>
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (_isCarousel && _imageUrls.length > 1) _buildCarousel()
-            else isFullScreenMode ? _buildFullImage(imageUrl) : _buildAutoImage(imageUrl),
+            _pushedByComments(
+              _isCarousel && _imageUrls.length > 1
+                  ? _buildCarousel()
+                  : _isCustomSize(_currentCarouselIndex) && !_hasImageError
+                      ? _buildSizedImage(imageUrl, _currentCarouselIndex)
+                      : isFullScreenMode
+                          ? _buildFullImage(imageUrl)
+                          : _buildAutoImage(imageUrl),
+            ),
             Positioned(
               bottom: 0, left: 0, right: 0,
               child: _hideOnHold(IgnorePointer(
@@ -942,32 +1023,62 @@ class _PostItemState extends State<PostItem>
   Widget _buildFullImage(String imageUrl) {
     final allTags = _getTagsFromPost(widget.post);
     final tagsForThisImage = allTags.where((tag) => tag.id.contains('_$_currentCarouselIndex')).toList();
-    return Positioned.fill(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          _hasImageError ? _buildErrorWidget() : CachedNetworkImage(
-            imageUrl: imageUrl,
-            fit: BoxFit.cover,
-            width: double.infinity,
-            height: double.infinity,
-            fadeInDuration: Duration.zero,
-            fadeOutDuration: Duration.zero,
-            placeholder: (context, url) => Container(color: Colors.black),
-            errorWidget: (context, url, error) => Container(color: Colors.black, child: const Icon(Icons.broken_image, color: Colors.white)),
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        _hasImageError ? _buildErrorWidget() : CachedNetworkImage(
+          imageUrl: imageUrl,
+          fit: BoxFit.cover,
+          width: double.infinity,
+          height: double.infinity,
+          fadeInDuration: Duration.zero,
+          fadeOutDuration: Duration.zero,
+          placeholder: (context, url) => Container(color: Colors.black),
+          errorWidget: (context, url, error) => Container(color: Colors.black, child: const Icon(Icons.broken_image, color: Colors.white)),
+        ),
+        if (tagsForThisImage.isNotEmpty)
+          PostTagsOverlay(
+            tags: tagsForThisImage,
+            isVisible: _showTagsForCarouselIndex[_currentCarouselIndex] ?? false,
+            onTagTap: (tag) async {
+              widget.onLinkClick?.call();
+              final url = Uri.parse(tag.url);
+              if (await canLaunchUrl(url)) await launchUrl(url, mode: LaunchMode.externalApplication);
+            },
           ),
-          if (tagsForThisImage.isNotEmpty)
-            PostTagsOverlay(
-              tags: tagsForThisImage,
-              isVisible: _showTagsForCarouselIndex[_currentCarouselIndex] ?? false,
+      ],
+    );
+  }
+
+  // автор выбрал промежуточный размер или сдвинул кадр
+  bool _isCustomSize(int index) => _photoCode(index).startsWith('zoom:');
+
+  String _photoCode(int index) {
+    final fitModes = widget.post['fitModes'] as List? ?? [];
+    if (index < fitModes.length) return fitModes[index]?.toString() ?? 'contain';
+    if (fitModes.isNotEmpty) return fitModes.first?.toString() ?? 'contain';
+    return 'contain';
+  }
+
+  Widget _buildSizedImage(String imageUrl, int index) {
+    final tags = _getTagsFromPost(widget.post)
+        .where((tag) => tag.id.contains('_$index'))
+        .toList();
+    return PhotoFrame(
+      key: ValueKey('sized_$imageUrl'),
+      image: CachedNetworkImageProvider(imageUrl),
+      layout: PhotoLayout.parse(_photoCode(index)),
+      overlay: tags.isEmpty
+          ? null
+          : PostTagsOverlay(
+              tags: tags,
+              isVisible: _showTagsForCarouselIndex[index] ?? false,
               onTagTap: (tag) async {
                 widget.onLinkClick?.call();
                 final url = Uri.parse(tag.url);
                 if (await canLaunchUrl(url)) await launchUrl(url, mode: LaunchMode.externalApplication);
               },
             ),
-        ],
-      ),
     );
   }
 
@@ -994,7 +1105,11 @@ class _PostItemState extends State<PostItem>
         else if (fitModes.isNotEmpty) mode = fitModes.first?.toString() ?? 'contain';
         return RepaintBoundary(
           key: ValueKey('carousel_page_$index'),
-          child: mode == 'cover' ? _buildFullCarouselItem(url, index) : _buildAutoCarouselItem(url, index),
+          child: mode.startsWith('zoom:')
+              ? _buildSizedImage(url, index)
+              : mode == 'cover'
+                  ? _buildFullCarouselItem(url, index)
+                  : _buildAutoCarouselItem(url, index),
         );
       },
     );
